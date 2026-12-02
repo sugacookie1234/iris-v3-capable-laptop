@@ -36,6 +36,11 @@ class ActionHistory:
                 tool TEXT NOT NULL, origin TEXT NOT NULL, started TEXT NOT NULL,
                 finished TEXT, approval TEXT NOT NULL, outcome TEXT NOT NULL,
                 verification TEXT NOT NULL, failure TEXT, components TEXT NOT NULL)''')
+            # Additive migration: old receipts remain unbound and cannot support new claims.
+            columns = {r['name'] for r in db.execute('PRAGMA table_info(action_receipts)')}
+            for column in ('execution_id', 'argument_digest', 'correlation_id'):
+                if column not in columns:
+                    db.execute('ALTER TABLE action_receipts ADD COLUMN '+column+' TEXT')
             # The previous host died before returning a receipt. Effects may remain.
             db.execute("UPDATE action_receipts SET outcome='interrupted', verification='unknown', "
                        "finished=? WHERE finished IS NULL", (self._now(),))
@@ -77,6 +82,25 @@ class ActionHistory:
                        (identifier, name, origin, self._now(), 'not_requested', 'pending', 'unknown', '{}'))
             self._prune(db)
         return identifier
+
+    def bind(self, identifier, plan, correlation_id):
+        from iris.tools.evidence import argument_digest
+        with self._db() as db:
+            db.execute('UPDATE action_receipts SET execution_id=?,argument_digest=?,correlation_id=? '
+                       'WHERE id=? AND finished IS NULL AND execution_id IS NULL AND tool=?',
+                       (plan.id, argument_digest(plan.spec.name, plan.arguments), correlation_id,
+                        identifier, plan.spec.name))
+
+    def verify_returned_data(self, identifier, plan, correlation_id):
+        # Called only after the controlled-plan host verifier validates returned data.
+        from iris.tools.evidence import argument_digest
+        with self._db() as db:
+            changed = db.execute("UPDATE action_receipts SET verification='validated_returned_data' "
+                "WHERE id=? AND execution_id=? AND argument_digest=? AND correlation_id=? "
+                "AND outcome='returned' AND approval IN ('approved','not_required')",
+                (identifier, plan.id, argument_digest(plan.spec.name, plan.arguments), correlation_id)).rowcount
+        if changed != 1:
+            raise ValueError('Returned data does not match an authorized invocation.')
 
     def approval(self, identifier, state):
         if state not in {'required', 'approved', 'not_required'}:
@@ -121,6 +145,8 @@ class ActionHistory:
                 outcome = 'returned'
                 name = result.plan.spec.name if result.plan is not None else ''
                 verification, components = self._verification(name, result.value)
+                if result.verification == 'verified':
+                    verification = 'verified'
             elif result.status == ResultStatus.FAILED:
                 outcome = 'failed'
                 code = result.failure.code if result.failure else None
@@ -132,6 +158,12 @@ class ActionHistory:
                 outcome = 'preview'
                 verification = 'not_executed'
         with self._db() as db:
+            row = db.execute('SELECT execution_id,argument_digest FROM action_receipts WHERE id=?',(identifier,)).fetchone()
+            if row and row['execution_id'] is not None and result is not None:
+                from iris.tools.evidence import argument_digest
+                if (result.plan is None or result.plan.id != row['execution_id'] or
+                    argument_digest(result.plan.spec.name,result.plan.arguments) != row['argument_digest']):
+                    outcome, verification = 'mismatched', 'unknown'
             db.execute('UPDATE action_receipts SET finished=?,outcome=?,verification=?,failure=?,components=?, '
                        "approval=CASE WHEN ?='approval_rejected' THEN 'rejected' ELSE approval END "
                        'WHERE id=? AND finished IS NULL',

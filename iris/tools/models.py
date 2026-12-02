@@ -98,3 +98,5 @@ class ToolResult:
     value: Any = None
     failure: ToolFailure | None = None
     receipt_id: str | None = None
+    correlation_id: str | None = None
+    verification: str = "unverified"

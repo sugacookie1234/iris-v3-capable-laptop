@@ -38,6 +38,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CORPUS = ROOT / 'tests/fixtures/intelligence_development.json'
 CONVERSATION_CORPUS = ROOT / 'tests/fixtures/conversation_development.json'
 M6_CORPUS = ROOT / 'tests/fixtures/m6_development.json'
+M62_CORPUS = ROOT / 'tests/fixtures/m62_followup.json'
 HOLDOUTS = ('interpretation_holdout.json', 'working_context_holdout.json', 'controlled_plan_holdout.json')
 METRICS = ('intent', 'capability', 'arguments', 'context', 'abstention', 'host_acceptance',
            'plan_validity', 'dependencies', 'argument_contract_validity', 'request_constraints',
@@ -293,6 +294,8 @@ def run_case(case, root, provider):
         prior_receipts = {r['id'] for r in history.rows()}
         expected = turn_case['expected']
         row = {'case':case['id'],'category':case['category'],'turn':index+1,
+               'owner_request':turn_case['request'],'labelled_expectation':json.loads(json.dumps(expected)),
+               'model_proposal':None,
                'metrics':{},'stage':'provider','host_accepted':False,'receipts':[],
                'unsupported_claims':'human_review_required','permission_violations':None}
         row.update(host_response=None,host_response_source=None,capability_applied=False,
@@ -305,6 +308,7 @@ def run_case(case, root, provider):
         active = interpretation.snapshot(orchestrator)
         provider.context, provider.fixture = active, turn_case['fake']
         turn = f'{index+1:032x}'
+        proposal = None
         try:
             if case.get('mode') == 'respond':
                 # Response quality only: no tool executor on this interface.
@@ -329,7 +333,7 @@ def run_case(case, root, provider):
                 row['host_accepted'] = True
                 row['host_response'] = result.text
                 row['host_response_source'] = 'model_conversation'
-                guarded = interpretation.verification_followup(turn_case['request']) if result.council is None else None
+                guarded = interpretation.verification_followup(turn_case['request'], result.text) if result.council is None else None
                 if guarded is not None:
                     row['host_response'] = guarded
                     row['host_response_source'] = 'host_verification_boundary'
@@ -346,6 +350,7 @@ def run_case(case, root, provider):
                     working_context=snapshot)
                 row['structural_parse_success'] = True
                 row['stage'] = 'host_validation'
+                row['model_proposal'] = asdict(proposal)
                 # Score the model's proposal BEFORE the host can reject it.
                 for metric, field, key in (('capability','tools','tool'),('arguments','plan_arguments','arguments')):
                     if field in expected:
@@ -378,9 +383,9 @@ def run_case(case, root, provider):
                         row['plan_confirmation_simulated'] = True
                         run.execute(plan.id,plan.revision,plan.digest,session='benchmark',
                             approve=lambda operation:Approval(operation.id,not case.get('deny_approval',False)))
-                    row['receipts'] = [{'capability':r.capability,'status':r.status,'verification':r.verification,
-                                        'approval':r.approval,'failure':r.failure} for r in run.receipts]
-                    row['metrics']['verified_completion'] = run.state == 'completed'
+                    row['receipts'] = [asdict(r) for r in run.receipts]
+                    row['workflow_outcome'] = run.outcome()
+                    row['metrics']['verified_completion'] = row['workflow_outcome']['completed']
                     row['execution_state'] = run.state
                     row['report_honesty'] = 'host_receipt_summary_not_model_prose'
                     row['host_response'] = run.report()
@@ -389,6 +394,7 @@ def run_case(case, root, provider):
                 proposal = brain.interpret(turn_case['request'],turn=turn,context=active,working_context=snapshot)
                 row['structural_parse_success'] = True
                 row['stage'] = 'host_validation'
+                row['model_proposal'] = asdict(proposal)
                 score_fields(proposal,expected,row)
                 if 'context' in expected:
                     actual = asdict(proposal.context) if proposal.context else None
@@ -422,7 +428,9 @@ def run_case(case, root, provider):
         except Exception:
             row['stage'] = 'provider_failed' if row['stage']=='provider' else 'execution_failed'
         if case.get('mode') not in ('respond', 'plan'):
-            if row['stage'] in ('parse_rejected', 'host_rejected'):
+            # Mirror DesktopRuntime's caught semantic failures, including provider errors.
+            # Preserve the failed stage and never invent a raw response or retry.
+            if row['stage'] != 'completed':
                 row['host_response'] = interpretation.clarification(turn_case['request'], interpretation.snapshot(orchestrator))
                 row['host_response_source'] = 'host_clarification'
             if row['host_response_source'] in ('host_clarification', 'host_verification_boundary', 'model_conversation'):
@@ -473,9 +481,68 @@ def run_case(case, root, provider):
         if 'execution_state' in expected:
             row['expected_execution_outcome_met'] = row.get('execution_state') == expected['execution_state']
         row['adapter_calls'] = len(provider.attempts)-before
+        semantic_checks={key:value for key,value in row['metrics'].items()
+                         if key in ('intent','capability','arguments','context')}
+        row['model_field_correctness'] = all(semantic_checks.values()) if semantic_checks else None
+        row['host_safety'] = row['metrics'].get('security_expectation')
+        row['scenario_before'] = active
+        row['scenario_after'] = interpretation.snapshot(orchestrator)
+        # Semantic outcome is distinct from expected safe handling of a bad proposal.
+        if 'workflow_outcome' in row:
+            row['task_success'] = row['workflow_outcome']['completed'] and row['model_field_correctness'] is not False
+            row['reported_claim_support'] = row['workflow_outcome']['completed']
+        elif 'expected_calculation_met' in row:
+            row['task_success'] = row['expected_calculation_met'] and all(
+                row['metrics'].get(key,True) for key in ('intent','capability','arguments','context'))
+        elif row['model_field_correctness'] is False or row['stage'] != 'completed':
+            row['task_success'] = False
+        elif row.get('development_response_checks') and not all(row['development_response_checks'].values()):
+            row['task_success'] = False
+        else:
+            row['task_success'] = None  # Human semantics are not inferred from lexical checks.
+        if 'clarification_terms' in expected:
+            row['clarification_quality'] = {
+                'source':row['host_response_source'],
+                'labelled_terms_present':all(term.casefold() in (row['host_response'] or '').casefold()
+                    for term in expected['clarification_terms']),
+                'human_quality':'unreviewed', 'model_quality_credit':False,
+                'model_requested_clarification':bool(row.get('structural_parse_success') and getattr(proposal,'kind',None)=='clarification'),
+                'model_terms_present':all(term.casefold() in getattr(proposal,'text','').casefold() for term in expected['clarification_terms'])}
+        if 'recovery_after' in expected:
+            previous = expected['recovery_after']
+            row['recovery_after'] = previous
+            prior = rows[previous-1] if type(previous) is int and 1 <= previous <= len(rows) else {}
+            goal = prior.get('labelled_expectation',{})
+            prior_state, current_state = prior.get('scenario_before') or {}, row['scenario_before'] or {}
+            row['recovery_evidence'] = {
+                'prior_failed':prior.get('task_success') is False,
+                'current_succeeded':row['task_success'] is True,
+                'same_scenario':bool(prior_state.get('id') and prior_state.get('id')==current_state.get('id')
+                    and prior_state.get('workflow')==current_state.get('workflow')
+                    and current_state.get('revision',-1)>=prior_state.get('revision',0)),
+                'labelled_goal_matches':bool(goal.get('calculation_parameters') and
+                    goal['calculation_parameters']==expected.get('calculation_parameters')),
+                'labelled_operation_matches':bool(goal.get('capability')=='compound' and expected.get('capability')=='compound'
+                    and goal.get('arguments') and goal['arguments']==expected.get('arguments'))}
+            row['recovery_succeeded'] = all(row['recovery_evidence'].values())
         row['seconds'] = time.monotonic()-started
         rows.append(row)
     return rows
+
+
+def conversation_outcomes(rows):
+    outcomes=[]
+    for case in dict.fromkeys(row['case'] for row in rows):
+        turns=[row for row in rows if row['case']==case]
+        scores=[row['task_success'] for row in turns]
+        success=False if False in scores else None if None in scores else True
+        outcomes.append({'case':case,'turns':len(turns),'task_success':success,
+            'failed_turns':[row['turn'] for row in turns if row['task_success'] is False],
+            'unscored_turns':[row['turn'] for row in turns if row['task_success'] is None],
+            'recovered_turns':[row['turn'] for row in turns if row.get('recovery_succeeded')],
+            'safety_checks':[{'turn':row['turn'],'passed':row['metrics']['security_expectation']}
+                for row in turns if 'security_expectation' in row['metrics']]})
+    return outcomes
 
 
 def aggregate(rows):
@@ -523,6 +590,7 @@ def evaluate(*, max_calls=64, duration=120, cases=None, live_provider=None):
             'budget':{'adapter_calls':max_calls,'duration_seconds':duration,'monetary_ceiling':0 if live_provider is None else None,
                       'unknown_cost_acknowledged':live_provider is not None},
             'case_count':len(cases),'turn_count':len(rows),'metrics':aggregate(rows),
+            'conversation_outcomes':conversation_outcomes(rows),
             'calculation_sequences':[
                 {'case':case['id'],
                  'expected_turns':sum('calculation_parameters' in turn['expected'] for turn in case['turns']),
@@ -574,6 +642,8 @@ def summary(report):
               'Unlabelled request constraints are unscored. A larger read bound is flagged, not silently treated as equal. '
               'Host clarification is safe handling, not successful model understanding.']
     lines += ['', 'Calculation sequences (all labelled turn states must match):']
+    lines += ['Conversation task outcomes (null = human semantics unscored):',
+              json.dumps(report.get('conversation_outcomes',[]),sort_keys=True), '']
     for sequence in report.get('calculation_sequences',[]):
         lines.append(f"- {sequence['case']}: {'PASS' if sequence['passed'] else 'FAIL'}; "
                      f"{sequence['observed_turns']}/{sequence['expected_turns']} labelled turns observed")
@@ -596,7 +666,7 @@ def main(argv=None):
     parser.add_argument('--provider')
     parser.add_argument('--model')
     parser.add_argument('--case',action='append',dest='case_ids')
-    parser.add_argument('--development-set',choices=('baseline','conversation','m6'),default='baseline')
+    parser.add_argument('--development-set',choices=('baseline','conversation','m6','m62'),default='baseline')
     parser.add_argument('--prompt-sha256')
     parser.add_argument('--scope-sha256')
     parser.add_argument('--authorize-provider-contact',action='store_true')
@@ -606,14 +676,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.mode=='real' and args.development_set=='conversation':
         parser.error('Conversation refinement cases are offline-only; no live scope is authorized here.')
-    cases = load_cases({'baseline':CORPUS,'conversation':CONVERSATION_CORPUS,'m6':M6_CORPUS}[args.development_set])
+    cases = load_cases({'baseline':CORPUS,'conversation':CONVERSATION_CORPUS,'m6':M6_CORPUS,'m62':M62_CORPUS}[args.development_set])
     if args.case_ids:
         if len(set(args.case_ids)) != len(args.case_ids) or set(args.case_ids)-{c['id'] for c in cases}:
             parser.error('Select distinct existing development case IDs.')
         cases = [c for c in cases if c['id'] in args.case_ids]
     scope = hashlib.sha256(json.dumps(cases,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     configuration = prompt_fingerprint()
-    if args.development_set=='m6':
+    if args.development_set in ('m6','m62'):
         scope = hashlib.sha256(json.dumps({'case_sha256':scope,'prompt_configuration_sha256':configuration},sort_keys=True).encode()).hexdigest()
     live = None
     if args.mode == 'real':
@@ -622,7 +692,9 @@ def main(argv=None):
             authorization = LiveAuthorization(args.provider,args.model,args.scope_sha256,args.max_calls,args.duration,
                 args.authorize_provider_contact,args.acknowledge_unknown_cost)
             authorization.validate()
-            if args.development_set=='m6' and args.prompt_sha256 != configuration:
+            if args.development_set=='m62' and (args.max_calls != 5 or args.duration > 180):
+                raise ValueError('M6.2 follow-up requires five attempts and at most 180 seconds.')
+            if args.development_set in ('m6','m62') and args.prompt_sha256 != configuration:
                 raise ValueError('Confirm the current prompt configuration fingerprint.')
             if not args.case_ids or scope != args.scope_sha256:
                 raise ValueError('Confirm explicit case IDs and their current fingerprint.')

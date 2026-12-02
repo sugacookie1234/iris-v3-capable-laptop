@@ -11,10 +11,11 @@ from iris.tools.models import ArgumentType, AuthorityLevel, ToolArgument, ToolSp
 
 class ToolRegistry:
     def __init__(self) -> None:
+        self._verifiers: dict[str, Callable] = {}
         self._preparers: dict[str, Callable] = {}
         self._tools: dict[str, tuple[ToolSpec, Callable[..., Any]]] = {}
 
-    def register(self, spec: ToolSpec, handler: Callable[..., Any], *, prepare: Callable | None = None) -> None:
+    def register(self, spec: ToolSpec, handler: Callable[..., Any], *, prepare: Callable | None = None, verify: Callable | None = None) -> None:
         if not isinstance(spec, ToolSpec):
             raise ValueError("Expected a ToolSpec.")
         if not isinstance(spec.name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", spec.name):
@@ -49,8 +50,12 @@ class ToolRegistry:
             names.add(argument.name)
         if prepare is not None and not callable(prepare):
             raise ValueError("A callable argument preparer is required.")
+        if verify is not None and not callable(verify):
+            raise ValueError("A callable host verifier is required.")
         if not callable(handler):
             raise ValueError("A callable handler is required.")
+        if verify is not None:
+            self._verifiers[spec.name] = verify
         self._tools[spec.name] = (spec, handler)
         if prepare is not None:
             self._preparers[spec.name] = prepare

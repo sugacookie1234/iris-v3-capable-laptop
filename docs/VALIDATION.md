@@ -1229,3 +1229,69 @@ the unrelated file retain their earlier hashes. No provider contact occurred.
 Next: assess clarification quality and explicit recovery after ambiguity, keeping
 host rejection distinct from task completion. Any live benchmark still requires
 fresh scope/prompt fingerprints and separate provider/privacy/billing approval.
+
+
+## M6.1 completion / M6.2 offline acceptance — 2026-11-12
+
+See [M62-INTELLIGENCE-RELIABILITY.md](M62-INTELLIGENCE-RELIABILITY.md) for
+changes, limitations, unsuccessful attempts and the non-contacting future proposal.
+
+Focused: 140 passed (17.576s).
+Full Python: 1214 passed, four skipped (142.439s).
+CAP-34: baseline 313/313, candidate 313/313, zero regressions.
+Desktop JavaScript: 12/12 passed. No native WebView2, microphone or OMEN acceptance.
+Synthetic benchmark: 22 conversations / 110 turns / 110 fake adapter calls;
+4 complete, 17 failed,
+1 semantically unscored; four successful recoveries
+remain attached to failed conversations. External calls and tool execution: zero.
+
+No live inference, default changes or rollout. Preservation checks passed.
+
+
+## M6.2 completed working-tree review — 2026-11-28
+
+See [M62-INTELLIGENCE-RELIABILITY.md](M62-INTELLIGENCE-RELIABILITY.md) for current changes, full evidence and remaining gates.
+
+146 focused passed; 1220 full passed, four skipped; desktop 12/12; CAP-34 319/319 each, zero regressions. 26 synthetic conversations / 138 turns / six recoveries. Original staging and protected evidence preserved; no commit, push or provider calls.
+
+
+## M6.3 continuation — 2026-12-01
+
+See [M62-INTELLIGENCE-RELIABILITY.md](M62-INTELLIGENCE-RELIABILITY.md) for production
+show/explanation safeguards, goal-bound recovery, initial failures and final evidence.
+157 focused passed; 1231 full passed, four skipped;
+desktop 12/12; CAP-34 330/330 each with zero regressions. 32 synthetic conversations,
+174 turns, 8 recovery steps. No provider contact, commit, push or staging change.
+Protected evidence and main preserved; actual model reliability remains unverified.
+
+
+## M6.3 execution evidence continuation — 2026-12-01
+
+See M62-INTELLIGENCE-RELIABILITY.md for narrow execution-evidence safeguards,
+provider-failure context parity, reproduced failures and limitations.
+162 focused passed; 1236 full passed, four skipped;
+desktop 12/12; CAP-34 335/335 each, zero regressions; 35 conversations/189 turns.
+No provider contact, commit, push or staging change. Protected evidence preserved.
+
+
+## M6.3 unsolicited execution claims — 2026-12-01
+
+See M62-INTELLIGENCE-RELIABILITY.md for bounded response-aware safeguards,
+raw evidence preservation, exclusions and limitations.
+170 focused passed; 1244 full passed, four skipped;
+desktop 12/12; CAP-34 343/343 per arm, zero regressions; 38 conversations/208 turns.
+No provider contact, commit, push or staging change. Protected evidence preserved.
+
+
+## M6.4 action verification — 2026-12-01
+
+See [M64-ACTION-VERIFICATION.md](M64-ACTION-VERIFICATION.md) for exact receipt binding,
+grounded tool summaries, per-step workflow outcomes, historical continuity,
+additive migration, reproduced defects and limits.
+248 focused passed; 1257 full passed, four skipped;
+desktop 12/12; CAP-34 356/356 per arm with zero regressions.
+50 scenarios / 280 turns, including twelve six-turn runtime workflow scenarios.
+All twelve new expected outcomes pass; safe rejection is not model success.
+Original staging, main, pilot evidence and frozen holdouts are preserved.
+No provider calls, repository commit/push, new tool permissions or default enablement.
+Production writes/test execution remain a next milestone, not a completed capability.

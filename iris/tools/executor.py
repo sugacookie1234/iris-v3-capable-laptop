@@ -83,7 +83,7 @@ class ToolExecutor:
     def execute(self, call: ToolCall, *, authority: AuthorityContext | None = None,
                 approve: Callable[[ExecutionPlan], Approval] | None = None,
                 dry_run: bool = False, cancelled: Callable[[], bool] | None = None,
-                expected: ExecutionPlan | None = None, require_audit: bool = False) -> ToolResult:
+                expected: ExecutionPlan | None = None, require_audit: bool = False, correlation_id: str | None = None) -> ToolResult:
         identifier = None
         if not dry_run and isinstance(call, ToolCall):
             identifier = self._observe('begin', call.name, call.origin)
@@ -94,13 +94,13 @@ class ToolExecutor:
                     FailureCode.EXECUTION_FAILED, 'Audit receipt unavailable; no tool executed.'))
                 return result
             result = self._execute(call, authority=authority, approve=approve,
-                                   dry_run=dry_run, audit_id=identifier, cancelled=cancelled, expected=expected)
-            return replace(result, receipt_id=identifier)
+                                   dry_run=dry_run, audit_id=identifier, cancelled=cancelled, expected=expected, correlation_id=correlation_id, require_audit=require_audit)
+            return replace(result, receipt_id=identifier, correlation_id=correlation_id or (result.plan.id if result.plan else None))
         finally:
             if identifier is not None:
                 self._observe('finish', identifier, result)
 
-    def _execute(self, call, *, authority, approve, dry_run, audit_id, cancelled, expected=None):
+    def _execute(self, call, *, authority, approve, dry_run, audit_id, cancelled, expected=None, correlation_id=None, require_audit=False):
         def failed(code: FailureCode, message: str, plan: ExecutionPlan | None = None,
                    cause: str | None = None) -> ToolResult:
             return ToolResult(ResultStatus.FAILED, plan, failure=ToolFailure(code, message, cause))
@@ -145,6 +145,8 @@ class ToolExecutor:
         if expected is not None and (not isinstance(expected, ExecutionPlan)
                 or expected.spec != spec or expected.arguments != arguments or expected.origin != call.origin):
             return failed(FailureCode.INVALID_ARGUMENTS, 'Prepared execution no longer matches the confirmed snapshot.', plan)
+        if audit_id is not None:
+            self._observe("bind", audit_id, plan, correlation_id or plan.id)
         decision = evaluate(plan, authority or AuthorityContext())
         if not decision.allowed:
             return failed(FailureCode.AUTHORITY_DENIED, decision.reason, plan)
@@ -171,6 +173,8 @@ class ToolExecutor:
         stopped = cancellation(plan)
         if stopped is not None:
             return stopped
+        if require_audit and self.observer_failed:
+            return failed(FailureCode.EXECUTION_FAILED, 'Audit binding unavailable; no tool executed.', plan)
         # Fresh approval is followed directly by execution of the immutable snapshot.
         context = multiprocessing.get_context("spawn")
         receiver, sender = context.Pipe(duplex=False)
@@ -200,7 +204,15 @@ class ToolExecutor:
                 return stopped
             if "error" in payload:
                 return failed(FailureCode.EXECUTION_FAILED, payload.get("message", "Tool handler failed."), plan, payload["error"])
-            return ToolResult(ResultStatus.SUCCESS, plan, value=payload["value"])
+            verification = 'unverified'
+            verifier = self._registry._verifiers.get(spec.name)
+            if verifier is not None:
+                try:
+                    if verifier(dict(arguments), payload['value']) is True:
+                        verification = 'verified'
+                except Exception:
+                    pass  # Returned effects are not retried when verification fails.
+            return ToolResult(ResultStatus.SUCCESS, plan, value=payload["value"], verification=verification)
         except Exception as exc:
             return failed(FailureCode.EXECUTION_FAILED, "Tool worker failed.", plan, type(exc).__name__)
         finally:

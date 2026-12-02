@@ -219,7 +219,9 @@ class WorkingContextRuntimeTests(unittest.TestCase):
                           tool_result=ToolResult(ResultStatus.SUCCESS,value={'synthetic':'data'}))
         with patch.object(self.brain,'respond',return_value=result):
             answer=self.app.chat('Describe the result')
-        self.assertEqual(answer['reply'],'PRIVATE_TOOL_RESULT')
+        self.assertIn('unverified',answer['reply'])
+        self.assertNotIn('PRIVATE_TOOL_RESULT',answer['reply'])
+        self.assertFalse(answer['execution_evidence']['supported'])
         self.assertEqual(self.app.history,[])
         self.assertEqual(self.app.working_context.snapshot(self.app.orchestrator)['references'],[])
 

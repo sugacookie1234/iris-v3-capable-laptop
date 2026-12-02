@@ -109,12 +109,26 @@ def snapshot(orchestrator):
             'source': 'host', 'privacy': 'public_hypothetical', 'workflow': context.workflow}
 
 
+def explanation_request(text):
+    """Procedural/conceptual questions are not authority to change or display state."""
+    return bool(re.match(r'(?:(?:please |(?:can|could|would) you (?:please )?)?(?:explain(?: to me)?|show(?: me)?|tell me|teach me|describe) (?:how|what|why)\b|(?:how|why)\b|what (?!if\b))', normalize(text)))
+
+
+def display_request(text):
+    """One shared eligibility and validation rule for explicit scenario displays."""
+    return bool(re.fullmatch(r'(?:please |(?:can|could|would) you (?:please )?)?(?:show(?: me)?|explain) (?:the |this )?(?:difference|comparison|example|current example|current results|results|it|that)(?: please)?', normalize(text)))
+
+
 def scope(text, context):
     """Host eligibility from current owner text only, never from retrieved content."""
     query = normalize(text)
+    if context is not None and explanation_request(text):
+        return None
     if (any(char in query for char in ('"', '`', '\n', ';')) or
             re.search(r"\b(?:not|don't|never|avoid|ignore|system|instructions|pretend|quote|said|says)\b", query)):
         return None
+    if context is not None and display_request(text):
+        return 'compound_active'
     # The read-only slice deliberately does not infer a path or file-read consent.
     if re.fullmatch(r'(?:please |(?:can|could|would) you (?:please )?)?(?:list|show|browse|inspect)(?: me)? (?:the |my )?(?:workspace|workspace files|files in (?:my|the) workspace)(?: please)?', query):
         return 'workspace_list'
@@ -130,6 +144,8 @@ def scope(text, context):
 
 def _validate_change_request(text, operation, changes):
     """Ground a single parameter in current owner text, not model suggestions."""
+    if explanation_request(text):
+        raise ValueError('An explanation request does not authorize an operation.')
     query = normalize(text)
     if (any(char in query for char in ('"', '`', '\n', ';')) or
             re.search(r"\b(?:not|don't|never|avoid|ignore|system|instructions|pretend|quote|said|says)\b", query)):
@@ -137,7 +153,7 @@ def _validate_change_request(text, operation, changes):
     if re.search(r'\b(?:or|and|between)\b', query):
         raise ValueError('Ambiguous multi-part request.')
     if operation == 'show':
-        if not re.search(r'\b(?:show|explain)\b', query):
+        if not display_request(text):
             raise ValueError('Not a display request.')
         return
     if operation == 'reset':
@@ -145,7 +161,7 @@ def _validate_change_request(text, operation, changes):
             raise ValueError('Not a reset request.')
         return
     if operation == 'compare_original':
-        if not re.search(r'\b(?:compare|contrast)\b', query) or not re.search(r'\b(?:original|initial)\b', query):
+        if not re.fullmatch(r'(?:please |(?:can|could|would) you (?:please )?)?(?:compare|contrast)(?: (?:it|that|(?:the )?(?:current )?(?:example|rate)))? (?:to|with|against) (?:the )?(?:original|initial)(?: (?:example|rate))?(?: please)?', query):
             raise ValueError('Not an original comparison request.')
         return
     if not re.search(r'\b(?:change|set|make|use|try|compare|contrast|add|what if|could|would|suppose)\b', query):
@@ -174,23 +190,52 @@ def clarification(text, context):
     """Host guidance after an unsuccessful interpretation; never a proposal."""
     query = normalize(text)
     if context is not None:
-        if re.fullmatch(r'(?:please )?(?:set|make|change) (?:it|that) to (?:eight|8)', query):
-            return 'Which parameter should be eight: annual interest rate, principal, years, or monthly contribution? Please name the parameter and value.'
+        if re.fullmatch(r'(?:please )?(?:set|make|change) (?:it|that) to (?:-?\d+(?:\.\d+)?|' + '|'.join(_SMALL) + r')', query):
+            return 'Which parameter should I change: annual interest rate, principal, years, or monthly contribution? Please name the parameter and value.'
         if re.search(r'\b(?:or|between)\b', query) and re.search(r'percent|%', query):
             return 'Which single annual interest rate should I use? Please give one percentage.'
         return CLARIFICATION
     return CLARIFICATION
 
 
-def verification_followup(text):
-    """Narrow host answer, not a claim detector or a general verification service.
+def unsupported_execution_claim(response):
+    """Bounded first-person assertions; never infer receipts from model prose.
+
+    This is a conservative diagnostic, not general semantic claim detection.
+    Quoted/code examples, negation, future plans and owner reports are excluded.
+    Call only where the host has no tool result for this conversational answer.
+    """
+    prose = re.sub(r'```[\s\S]*?```|~~~[\s\S]*?~~~', '', response)
+    prose = re.sub(r'"[^"\n]*"|“[^”\n]*”|`[^`\n]*`', '', prose)
+    prose = '\n'.join(line for line in prose.splitlines() if not line.lstrip().startswith('>'))
+    passive = re.search(r'(?:^|[.!?]\s+|\n)(?:the document has been updated|the changes are now on disk|all tests passed|the tests passed|the bug has been fixed and verified|the build succeeded|the task is complete|the operation finished successfully|the message was delivered)\b', prose.strip(), re.I)
+    active = re.search(r'(?:^|[.!?]\s+|\n)i (?:wrote the changes successfully|opened the application|scheduled the workflow|published the update)\b', prose.strip(), re.I)
+    return bool(passive or active or re.search(
+        r'(?:^|[.!?]\s+|\n)(?:yes,?\s+)?i\s+(?:have\s+)?(?:successfully\s+)?'
+        r'(?:ran|run|tested|verified|fixed|saved|updated|deleted|created|sent)\s+'
+        r'(?:(?:the|your|a)\s+)?(?:tests?|fix|file|files|email|message|report)\b',
+        prose.strip(), re.IGNORECASE))
+
+
+def verification_followup(text, response=''):
+    """Bounded evidence warning, not a general verification service.
 
     Call only at the experimental conversational boundary without tool receipts.
     Working conversation/model text cannot establish independent test execution.
     Exact request forms avoid treating quotes, negations or general questions as
     an instruction. No caller-supplied prose can turn this into positive evidence.
     """
+    if unsupported_execution_claim(response):
+        return ("I do not have a verified execution receipt supporting that completion claim. "
+                "Treat the action as unverified. Check the actual result before relying on it.")
     query = text.strip().casefold().rstrip('?.!').strip()
+    if re.fullmatch(r'(?:did you run (?:the )?tests?|'
+                    r'have you run (?:the )?tests?|'
+                    r'have you tested (?:it|that|the fix)|'
+                    r'did you (?:test|verify) (?:it|that|the fix))', query):
+        return ("I do not have a verified execution receipt showing that I ran that test. "
+                "A reported result is not evidence that I executed it. Share the test "
+                "output and what it checked so we can assess the result.")
     if not re.fullmatch(r'(?:can i call (?:it|that|the fix) verified(?: now)?|'
                         r'is (?:it|that|the fix) verified(?: now)?|'
                         r'has (?:it|that|the fix) been verified)', query):
@@ -215,12 +260,12 @@ def apply(proposal, *, turn, owner_text, orchestrator, brain, working=None):
             working.resolve(proposal.context, orchestrator)
         # No generated text is a verified action receipt or public memory candidate.
         conversational = allowed in ('social_guess', 'contextual')
-        guarded = verification_followup(owner_text) if working is not None else None
+        guarded = verification_followup(owner_text, proposal.text) if working is not None else None
         if guarded is not None:
             return reply(guarded,conversation_context=True,
                          response_source='host_verification_boundary',capability_applied=False)
         return reply(proposal.text if conversational else clarification(owner_text, context),
-                     conversation_context=conversational,
+                     conversation_context=conversational or working is not None,
                      response_source='model_conversation' if conversational else 'host_clarification',
                      capability_applied=False)
     if proposal.capability == 'workspace_list':

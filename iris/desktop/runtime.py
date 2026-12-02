@@ -587,13 +587,21 @@ class DesktopRuntime:
                 'keep the original store and use /project recovery to inspect recovery options. No workflow was resumed.')
 
     def _plan_command(self, text):
-        if not text.startswith(('/plan ', '/confirm-plan ', '/cancel-plan ')):
+        if not text.startswith(('/plan ', '/confirm-plan ', '/cancel-plan ', '/plan-status ')):
             return None
         def answer(value):
             return {'reply':value,'spoken_reply':value,'route':'LOCAL','public_context':False}
         if not self._context_enabled():
             return answer('Experimental planning is disabled. No action was taken.')
         from iris.generalist.controlled_plan import ALLOWED, PlanRun, validate_proposal, preview_text
+        if text.startswith('/plan-status '):
+            identifier = text.removeprefix('/plan-status ').strip()
+            run = self._plan_run
+            if run is None or identifier != run.plan.id:
+                return answer('No current matching plan. Use an exact current plan ID; historical results are not current authority.')
+            result = answer(run.report())
+            result['workflow_outcome'] = run.outcome()
+            return result
         if text.startswith('/confirm-plan '):
             match = re.fullmatch(r'/confirm-plan ([a-f0-9]{32}) ([1-9][0-9]{0,6}) ([a-f0-9]{64})',text)
             run = self._plan_run
@@ -605,6 +613,7 @@ class DesktopRuntime:
                 from dataclasses import asdict
                 result = answer(report)
                 result['plan_receipts'] = [asdict(receipt) for receipt in run.receipts]
+                result['workflow_outcome'] = run.outcome()
                 return result
             except ValueError:
                 return answer('Confirmation was stale, already used or did not match this plan. Nothing executed.')
@@ -840,6 +849,10 @@ class DesktopRuntime:
                         return {'reply': 'That memory has been forgotten.', 'route': 'LOCAL'}
                     return {'reply': 'I kept that memory.', 'route': 'LOCAL'}
                 message = ('Ask the council: ' + text) if mode == 'council' else text
+                try:
+                    prior_receipts = {row['id'] for row in self.action_history.rows()} if enabled else set()
+                except Exception:
+                    prior_receipts = None  # Missing audit state cannot confirm later success.
                 result = respond_with_memory(self.brain, message, memory_store=store,
                     history=() if enabled else tuple(self.history),
                     **({'working_context': self._working_snapshot(), 'include_knowledge': False} if enabled else {}))
@@ -852,10 +865,15 @@ class DesktopRuntime:
                     result = replace(result, text="I could not confirm that action completed. "
                         + (tool_result.failure.message if tool_result.failure else "The local tool failed.")
                         + " Check the saved records before retrying.")
+                execution_check = None
+                if enabled and mode == 'auto' and tool_result is not None:
+                    from iris.tools.evidence import result_summary
+                    summary, execution_check = result_summary(tool_result, self.action_history, prior_receipts=prior_receipts)
+                    result = replace(result, text=summary)
                 verification_guarded = False
                 if enabled and mode == 'auto' and tool_result is None and result.council is None:
                     from iris.generalist.interpretation import verification_followup
-                    guarded = verification_followup(text)
+                    guarded = verification_followup(text, result.text)
                     if guarded is not None:
                         result = replace(result,text=guarded)
                         verification_guarded = True
@@ -872,6 +890,9 @@ class DesktopRuntime:
                 self.history = self.history[-limit:] if limit else []
                 self.last_route = result.route.reasoning.value
                 answer = {'reply': result.text, 'route': self.last_route}
+                if execution_check is not None:
+                    answer['response_source'] = 'host_execution_evidence'
+                    answer['execution_evidence'] = execution_check
                 if verification_guarded:
                     answer['response_source'] = 'host_verification_boundary'
                 if result.council is not None:

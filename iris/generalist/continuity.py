@@ -212,7 +212,11 @@ class ProjectContinuity:
             lines.append(f"Workflow {workflow['id']}: historical {workflow['state']}.")
             for step in workflow['steps']:
                 row = evidence.get(step['evidence'])
-                supported = (step['state'] == 'completed' and step['verification'] == 'validated_returned_data'
+                from iris.tools.evidence import EvidenceClaim, assess
+                check = assess(EvidenceClaim(step['evidence'], step.get('execution_id'), step['capability'],
+                    step['digest'], f'{workflow["id"]}:{workflow["revision"]}:{step["id"]}'),
+                    list(evidence.values()), historical=True)
+                supported = (check['supported'] and step['state'] == 'completed' and step['verification'] == 'validated_returned_data'
                              and row and row['tool'] == step['capability'] and row['outcome'] == 'returned'
                              and row['approval'] == 'approved' and row['origin'] == 'model')
                 status = ('previously verified returned data (not current file state)' if supported else
@@ -242,7 +246,8 @@ def _validate_workflow(value):
         raise ContinuityError('Invalid step count.')
     seen = set()
     for step in steps:
-        if (type(step) is not dict or set(step) != {'id','capability','digest','dependencies','state','verification','evidence'}
+        if (type(step) is not dict or set(step) not in ({'id','capability','digest','dependencies','state','verification','evidence'},
+                    {'id','capability','digest','dependencies','state','verification','evidence','execution_id'})
                 or type(step['id']) is not str or not re.fullmatch('[a-z][a-z0-9_]{0,63}', step['id'])
                 or step['id'] in seen or step['capability'] not in {'workspace_list','workspace_read'}
                 or type(step['digest']) is not str or not re.fullmatch('[a-f0-9]{64}', step['digest'])
@@ -253,6 +258,9 @@ def _validate_workflow(value):
         if step['evidence'] is not None:
             from iris.tasks.models import task_id
             task_id(step['evidence'])
+        if step.get('execution_id') is not None:
+            from iris.tasks.models import task_id
+            task_id(step['execution_id'])
         seen.add(step['id'])
 
 
@@ -278,7 +286,8 @@ class ProjectJournal:
                 digest=digest({'capability': node.tool, 'arguments': dict(prepared.arguments)}),
                 dependencies=list(node.depends_on), state=receipt.status if receipt else run.state if active else 'pending',
                 verification=receipt.verification if receipt else 'unknown' if active else 'not_executed',
-                evidence=receipt.evidence_ref if receipt else None))
+                evidence=receipt.evidence_ref if receipt else None,
+                execution_id=receipt.execution_id if receipt else None))
         value = self.store.journal(self.identifier, self.revision,
             dict(id=run.plan.id, revision=run.plan.revision, state=run.state, updated=_now(), steps=steps))
         self.revision = value['revision']

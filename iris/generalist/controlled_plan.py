@@ -208,6 +208,7 @@ class ExecutionReceipt:
     cancelled: bool
     uncertain: bool
     summary: str
+    execution_id: str | None = None
 
 
 class PlanRun:
@@ -299,7 +300,8 @@ class PlanRun:
                     return decision
                 result = self.executor.execute(ToolCall(node.tool,dict(prepared.arguments),RequestOrigin.MODEL),
                     authority=AuthorityContext(permissions=permissions),approve=approval_callback,
-                    cancelled=self.cancel_event.is_set,expected=prepared,require_audit=True)
+                    cancelled=self.cancel_event.is_set,expected=prepared,require_audit=True,
+                    correlation_id=f'{self.plan.id}:{self.plan.revision}:{node.id}')
                 if result.status == ResultStatus.SUCCESS:
                     self.state = 'verifying'
                     status, verification, failure, uncertain = 'uncertain','unverified','verification_failed',True
@@ -308,6 +310,8 @@ class PlanRun:
                     summary = verify_result(node,result.value)
                     if self.executor.observer_failed or not result.receipt_id:
                         raise ValueError('Durable invocation evidence unavailable.')
+                    self.executor.observer.verify_returned_data(result.receipt_id, result.plan,
+                        f'{self.plan.id}:{self.plan.revision}:{node.id}')
                     status, verification, failure, uncertain = 'completed','validated_returned_data',None,False
                     completed.add(node.id)
                 else:
@@ -326,7 +330,8 @@ class PlanRun:
             receipt = ExecutionReceipt(1,self.plan.id,self.plan.revision,node.id,node.tool,
                 digest({'capability':node.tool,'arguments':dict(prepared.arguments)}),RequestOrigin.MODEL.value,
                 approval_state,started,datetime.now(timezone.utc).isoformat(),status,verification,
-                result.receipt_id if result else None,failure,self.cancel_event.is_set(),uncertain,summary)
+                result.receipt_id if result else None,failure,self.cancel_event.is_set(),uncertain,summary,
+                result.plan.id if result and result.plan else None)
             self.receipts.append(receipt)
             self.state = status if status != 'completed' else 'running'
             self.active_step = None
@@ -351,12 +356,50 @@ class PlanRun:
                 self.cancel_event.set()
         return self.report()
 
+    def outcome(self):
+        from iris.tools.evidence import EvidenceClaim, assess
+        try:
+            rows = self.executor.observer.rows()
+        except Exception:
+            rows = []
+        steps = []
+        for node, prepared in zip(self.plan.plan.nodes, self.plan.prepared):
+            matches = [r for r in self.receipts if r.step_id == node.id]
+            receipt = matches[0] if len(matches) == 1 else None
+            check = {'supported': False, 'state': 'pending', 'reason': 'not_executed'}
+            active_without_receipt = receipt is None and node.id == self.active_step
+            if active_without_receipt:
+                check = {'supported': False, 'state': 'unknown', 'reason': 'interrupted_or_pending'}
+            if receipt:
+                expected_digest = digest({'capability':node.tool,'arguments':dict(prepared.arguments)})
+                check = assess(EvidenceClaim(receipt.evidence_ref, receipt.execution_id,
+                    node.tool, expected_digest, f'{self.plan.id}:{self.plan.revision}:{node.id}'),rows)
+                if (receipt.plan_id != self.plan.id or receipt.revision != self.plan.revision
+                        or receipt.capability != node.tool or receipt.argument_digest != expected_digest
+                        or receipt.status != 'completed' or receipt.verification != 'validated_returned_data'):
+                    check = dict(check, supported=False, reason='receipt_contract_mismatch')
+            steps.append({'step':node.id,'capability':node.tool,'argument_digest':digest({'capability':node.tool,'arguments':dict(prepared.arguments)}),
+                          'status':receipt.status if receipt else self.state if active_without_receipt else 'pending',
+                          'approval':receipt.approval if receipt else 'not_requested',
+                          'receipt':receipt.evidence_ref if receipt else None,'claim_support':check})
+        count = sum(step['claim_support']['supported'] for step in steps)
+        complete = bool(steps) and count == len(steps) and self.state == 'completed'
+        return {'completed':complete,'state':'completed' if complete else 'partial' if count else self.state if self.state != 'completed' else 'uncertain',
+                'lifecycle_state':self.state,'verified_steps':count,'steps':steps,'remaining_unknowns':[s['step'] for s in steps if not s['claim_support']['supported']]}
+
     def report(self):
-        verified = sum(r.status == 'completed' for r in self.receipts)
-        remaining = len(self.plan.plan.nodes)-len(self.receipts)
-        lines = [f'Plan {self.state}: {verified} of {len(self.plan.plan.nodes)} steps returned verified data; '
+        outcome = self.outcome()
+        verified = outcome['verified_steps']
+        remaining = sum(step['status']=='pending' for step in outcome['steps'])
+        lines = [f'Plan {outcome["state"]} ({self.state}): {verified} of {len(self.plan.plan.nodes)} steps returned verified data; '
                  f'{remaining} later steps were not executed.']
-        lines.extend(f'{r.step_id}: {r.status}. {r.summary}' for r in self.receipts)
+        if self.active_step and not any(r.step_id == self.active_step for r in self.receipts):
+            lines.append(f'{self.active_step}: attempted without a completion receipt; outcome unknown. Check before any fresh request.')
+        for receipt, step in zip(self.receipts, outcome['steps']):
+            if receipt.status == 'completed' and not step['claim_support']['supported']:
+                lines.append(f'{receipt.step_id}: unverified; recorded completion lacks matching current evidence.')
+            else:
+                lines.append(f'{receipt.step_id}: {receipt.status}. {receipt.summary}')
         lines.append('These receipts verify bounded returned data, not the correctness of your project. '
                      'No file was modified and no result was sent for cloud synthesis. Completed reads are not undone by cancellation.')
         return '\n'.join(lines)

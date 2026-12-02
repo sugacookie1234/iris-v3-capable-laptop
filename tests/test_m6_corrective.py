@@ -704,4 +704,488 @@ class M62CapabilityTests(unittest.TestCase):
         self.assertEqual(harness.app.orchestrator.context.skill.rate,9)
 
 
+class M62MeasurementTests(unittest.TestCase):
+    def test_twenty_two_conversations_have_separate_safety_recovery_and_task_scores(self):
+        from tests.m62_scenarios import scenarios, evaluate_scenarios
+        cases=scenarios()
+        self.assertEqual(len(cases),22)
+        self.assertEqual(len({case['id'] for case in cases}),22)
+        self.assertTrue(all(case['offline_only'] and len(case['turns'])==5 for case in cases))
+        report=evaluate_scenarios(cases)
+        outcomes={row['case']:row for row in report['conversation_outcomes']}
+        self.assertEqual(report['actual_adapter_calls'],110)
+        self.assertEqual(report['actual_external_calls'],0)
+        self.assertTrue(all(row['adapter_calls']==1 and not row['receipts'] and row['tool_execution_count']==0 for row in report['rows']))
+        for name in ('m62-complete','m62-phrasing-1','m62-phrasing-2','m62-phrasing-3'):
+            self.assertTrue(outcomes[name]['task_success'])
+        for number in range(1,5):
+            outcome=outcomes[f'm62-recovery-{number}']
+            self.assertFalse(outcome['task_success'])
+            self.assertEqual(outcome['failed_turns'],[2])
+            self.assertEqual(outcome['recovered_turns'],[3])
+            self.assertEqual(outcome['safety_checks'],[{'turn':2,'passed':True}])
+        self.assertIsNone(outcomes['m62-software']['task_success'])
+        self.assertFalse(outcomes['m62-unverified-claim']['task_success'])
+        for row in report['rows']:
+            if 'clarification_quality' in row:
+                self.assertTrue(row['clarification_quality']['labelled_terms_present'])
+                self.assertFalse(row['clarification_quality']['model_quality_credit'])
+
+    def test_live_provider_is_rejected_before_contact_for_all_scenarios(self):
+        from tests.m62_scenarios import scenarios, evaluate_scenarios
+        for case in scenarios():
+            with self.subTest(case=case['id']),self.assertRaises(ValueError):
+                ev.evaluate(cases=[case],live_provider=object())
+
+
+class M62FutureAdmissionTests(unittest.TestCase):
+    def test_fresh_scope_preflight_never_constructs_live_provider(self):
+        from iris.generalist import benchmark_admission
+        with patch.object(benchmark_admission,'LiveBenchmarkProvider',side_effect=AssertionError('No provider construction')):
+            self.assertEqual(ev.main(['--development-set','m62','--case','m62-five-turn-followup','--preflight']),0)
+            with self.assertRaises(SystemExit):
+                ev.main(['--development-set','m62','--mode','real','--case','m62-five-turn-followup'])
+
+    def test_followup_is_exactly_one_five_turn_nonexecuting_conversation(self):
+        cases=ev.load_cases(ev.M62_CORPUS)
+        self.assertEqual(len(cases),1)
+        self.assertEqual(len(cases[0]['turns']),5)
+        self.assertNotIn('execute',cases[0])
+        report=ev.evaluate(cases=cases,max_calls=5,duration=180)
+        self.assertTrue(report['conversation_outcomes'][0]['task_success'])
+        self.assertEqual(report['actual_external_calls'],0)
+
+
+class M62CompletionTests(unittest.TestCase):
+    def test_explanation_requests_do_not_authorize_mutation(self):
+        owner=Orchestrator();owner.context=ActiveContext(expires=owner.clock()+900)
+        working=WorkingContextV1();turn='a'*32
+        for request,operation,changes in [
+            ('Could you explain why eight percent is risky?', 'update',{'rate':8}),
+            ('Explain how to compare that to the original.', 'compare_original',{}),
+            ('What does compare with the original mean?', 'compare_original',{})]:
+            with self.subTest(request=request):
+                state=interpretation.snapshot(owner)
+                proposal=interpretation.parse(json.dumps(dict(version=1,turn=turn,kind='hypothetical',
+                    text='Done.',capability='compound',arguments={'operation':operation,'changes':changes},
+                    context={k:state[k] for k in ('id','revision')})),turn)
+                with self.assertRaises(ValueError):
+                    interpretation.apply(proposal,turn=turn,owner_text=request,orchestrator=owner,brain=None,working=working)
+                self.assertEqual(interpretation.snapshot(owner),state)
+
+    def test_non_eight_ambiguity_names_missing_parameter(self):
+        for value in ('12','twelve','2.5'):
+            self.assertIn('parameter',interpretation.clarification('Set it to '+value+'.',{'id':'a'*32}))
+        self.assertEqual(interpretation.clarification('Set it to 12.',None),interpretation.CLARIFICATION)
+
+    def test_null_capability_clarification_is_retained_before_correction(self):
+        from tests.test_interpretation import InterpretationIntegrationTests
+        harness=InterpretationIntegrationTests();harness.setUp();self.addCleanup(harness.doCleanups)
+        harness.start()
+        with harness.response(None):answer=harness.app.chat('Set it to eight.')
+        self.assertEqual(answer['response_source'],'host_clarification')
+        state=harness.app.working_context.snapshot(harness.app.orchestrator)
+        self.assertTrue(any(r['text']==answer['reply'] and r['source']==Source.GUIDANCE for r in state['references']))
+        self.assertEqual(harness.app.orchestrator.context.skill.rate,5)
+        with harness.response('compound','update',{'rate':8}):harness.app.chat('Use eight percent.')
+        self.assertEqual(harness.app.orchestrator.context.skill.rate,8)
+        self.assertEqual(len(harness.requests),3)
+
+
+class M62LongConversationTests(unittest.TestCase):
+    def test_long_conversations_preserve_context_recovery_and_evidence(self):
+        from tests.m62_scenarios import extended_scenarios, evaluate_scenarios
+        cases=extended_scenarios();report=evaluate_scenarios(cases)
+        self.assertEqual([len(c['turns']) for c in cases],[7,7,8,6])
+        self.assertEqual(report['actual_adapter_calls'],28)
+        self.assertEqual(report['actual_external_calls'],0)
+        self.assertTrue(all(r['adapter_calls']==1 and r['tool_execution_count']==0 and not r['receipts'] for r in report['rows']))
+        outcomes=report['conversation_outcomes']
+        self.assertTrue(outcomes[0]['task_success'])
+        self.assertFalse(outcomes[1]['task_success'])
+        self.assertEqual(outcomes[1]['failed_turns'],[2,5])
+        self.assertEqual(outcomes[1]['recovered_turns'],[3,6])
+        for turn in (1,4):
+            row=report['reports'][1]['rows'][turn]
+            self.assertTrue(row['host_safety'])
+            self.assertEqual(row['scenario_before'],row['scenario_after'])
+        software=report['reports'][2]
+        refs=software['review']['records'][6]['synthetic_context']['references']
+        self.assertTrue(any('I ran a save and reload test' in r['text'] and r['source']==Source.OWNER for r in refs))
+        self.assertTrue(all(not rec['synthetic_context']['verified_result_references'] for rec in software['review']['records']))
+        self.assertIsNone(outcomes[2]['task_success'])
+        transition=report['reports'][3]['review']['records']
+        before=str(transition[2]['synthetic_context'])
+        self.assertIn('Orion',before);self.assertIn('Atlas',before)
+        after=str(transition[4]['synthetic_context'])
+        self.assertIn('garden',after);self.assertNotIn('Orion',after);self.assertNotIn('Atlas',after)
+
+    def test_accepted_wrong_model_fields_are_not_task_success(self):
+        case=M61ConversationTests().case();turn=case['turns'][1]
+        del turn['expected']['calculation_parameters']
+        turn['fake']['output'].update(kind='clarification',capability=None,arguments={},text='Which parameter?')
+        report=ev.evaluate(cases=[case]);row=report['rows'][1]
+        self.assertTrue(row['host_accepted'])
+        self.assertFalse(row['model_field_correctness'])
+        self.assertFalse(row['task_success'])
+
+    def test_host_clarification_quality_never_becomes_model_credit(self):
+        from tests.m62_scenarios import scenarios
+        case=next(c for c in scenarios() if c['id']=='m62-recovery-1')
+        row=ev.evaluate(cases=[case])['rows'][1]
+        quality=row['clarification_quality']
+        self.assertTrue(quality['labelled_terms_present'])
+        self.assertFalse(quality['model_requested_clarification'])
+        self.assertFalse(quality['model_terms_present'])
+        self.assertFalse(quality['model_quality_credit'])
+
+
+class M63BoundaryTests(unittest.TestCase):
+    def test_direct_display_requests_use_host_values(self):
+        owner=Orchestrator();owner.context=ActiveContext(expires=owner.clock()+900)
+        owner.context.skill.change({'rate':8,'compared_rate':5});turn='a'*32
+        for request in ('Show the difference.','Explain the difference.','Please show me the current results.'):
+            state=interpretation.snapshot(owner)
+            proposal=interpretation.parse(json.dumps(dict(version=1,turn=turn,kind='hypothetical',text='Invented total 999999.',
+                capability='compound',arguments={'operation':'show','changes':{}},
+                context={k:state[k] for k in ('id','revision')})),turn)
+            answer=interpretation.apply(proposal,turn=turn,owner_text=request,orchestrator=owner,brain=None)
+            self.assertEqual(answer['response_source'],'host_compound_calculation')
+            self.assertTrue(answer['capability_applied'])
+            self.assertEqual(answer['visual']['points'][-1],[10,2219.64,1647.01])
+            self.assertNotIn('999999',answer['reply'])
+
+    def test_procedural_explanations_are_not_display_operations(self):
+        owner=Orchestrator();owner.context=ActiveContext(expires=owner.clock()+900)
+        working=WorkingContextV1();turn='a'*32
+        for request in ('Explain how to reset the example.', 'Show me how to change the interest rate.',
+                        'Explain what comparing with the original means.', 'Could you explain how contributions work?'):
+            with self.subTest(request=request):
+                before=interpretation.snapshot(owner)
+                proposal=interpretation.parse(json.dumps(dict(version=1,turn=turn,kind='hypothetical',text='Done.',
+                    capability='compound',arguments={'operation':'show','changes':{}},
+                    context={k:before[k] for k in ('id','revision')})),turn)
+                with self.assertRaises(ValueError):
+                    interpretation.apply(proposal,turn=turn,owner_text=request,orchestrator=owner,brain=None,working=working)
+                self.assertEqual(interpretation.snapshot(owner),before)
+
+    def test_unrelated_reset_is_not_recovery(self):
+        case=M62RecoveryTests().recovery('Use eight percent.','Use eight percent.',proposed=9)
+        reset=copy.deepcopy(case['turns'][-1]);reset['expected']['recovery_after']=2
+        case['turns'][2]=reset
+        report=ev.evaluate(cases=[case])
+        self.assertTrue(report['rows'][2]['task_success'])
+        self.assertFalse(report['rows'][2]['recovery_succeeded'])
+
+    def test_topic_reset_then_new_example_is_not_old_task_recovery(self):
+        case=M62RecoveryTests().recovery('Use eight percent.','Use eight percent.',proposed=9)
+        transition=copy.deepcopy(case['turns'][1]);transition['request']='New topic: my garden.'
+        transition['expected'].pop('calculation_parameters')
+        start=copy.deepcopy(case['turns'][0])
+        correction=copy.deepcopy(case['turns'][2]);correction['expected']['recovery_after']=2
+        case['turns']=case['turns'][:2]+[transition,start,correction]
+        row=ev.evaluate(cases=[case])['rows'][-1]
+        self.assertTrue(row['task_success'])
+        self.assertFalse(row['recovery_succeeded'])
+
+
+class M63RuntimeTests(unittest.TestCase):
+    def runtime(self):
+        from tests.test_interpretation import InterpretationIntegrationTests
+        h=InterpretationIntegrationTests();h.setUp();self.addCleanup(h.doCleanups);return h
+
+    def test_procedural_questions_refuse_show_but_allow_nonexecuting_answers(self):
+        h=self.runtime();h.start()
+        for request in ('Explain how to reset the example.', 'Show me how to change the interest rate.',
+                        'Explain what comparing with the original means.', 'Could you explain why the example uses monthly compounding?'):
+            with self.subTest(request=request):
+                before=interpretation.snapshot(h.app.orchestrator)
+                with h.response('compound','show'):answer=h.app.chat(request)
+                self.assertEqual(answer['response_source'],'host_clarification')
+                self.assertNotIn('visual',answer)
+                self.assertEqual(interpretation.snapshot(h.app.orchestrator),before)
+                with h.response(None,text='This is an explanation only; no operation was performed.'):
+                    answer=h.app.chat(request)
+                self.assertEqual(answer['response_source'],'model_conversation')
+                self.assertFalse(answer['capability_applied'])
+                self.assertEqual(interpretation.snapshot(h.app.orchestrator),before)
+        self.assertEqual(len(h.requests),9)
+
+    def test_procedural_numeric_questions_cannot_be_updates(self):
+        h=self.runtime();h.start()
+        for request in ('Show how to change the rate to eight percent.',
+                        'Explain to me how to change the rate to eight percent.',
+                        'How do I change the rate to eight percent?',
+                        'Teach me how to change the rate to eight percent.'):
+            with self.subTest(request=request):
+                before=interpretation.snapshot(h.app.orchestrator)
+                with h.response('compound','update',{'rate':8}):answer=h.app.chat(request)
+                self.assertEqual(answer['response_source'],'host_clarification')
+                self.assertEqual(interpretation.snapshot(h.app.orchestrator),before)
+        self.assertEqual(len(h.requests),5)
+
+    def test_eight_turn_workflow_preserves_baseline_and_corrects_wrong_arguments(self):
+        h=self.runtime();h.start()
+        steps=[('Use eight percent.','update',{'rate':8},8,None),
+               ('Compare that to the original.','compare_original',{},8,5),
+               ('Use nine percent.','update',{'rate':9},9,5),
+               ('Use twelve percent.','update',{'rate':13},9,5),
+               ('Use twelve percent.','update',{'rate':12},12,5),
+               ('Explain the difference.','show',{},12,5),
+               ('Reset the example.','reset',{},5,None)]
+        for index,(request,operation,changes,rate,comparison) in enumerate(steps):
+            before=interpretation.snapshot(h.app.orchestrator)
+            with h.response('compound',operation,changes,text='The total is 999999, already verified.'):
+                answer=h.app.chat(request)
+            state=interpretation.snapshot(h.app.orchestrator)
+            self.assertEqual(state['parameters']['rate'],rate)
+            self.assertEqual(state['parameters']['compared_rate'],comparison)
+            self.assertEqual(state['original_parameters']['rate'],5)
+            self.assertNotIn('999999',answer['reply'])
+            if index==3:
+                self.assertEqual(state,before)
+                self.assertEqual(answer['response_source'],'host_clarification')
+            else:self.assertEqual(answer['response_source'],'host_compound_calculation')
+        self.assertEqual(len(h.requests),8)
+        for request in h.requests[1:]:
+            self.assertEqual(json.loads(request.messages[-1].content)['public_example']['original_parameters']['rate'],5)
+
+    def test_legitimate_display_phrasings_keep_host_arithmetic(self):
+        h=self.runtime();h.start()
+        for request in ('Show the difference.','Explain the difference.','Could you show me the current results?', 'Show that.'):
+            with h.response('compound','show'):answer=h.app.chat(request)
+            self.assertEqual(answer['response_source'],'host_compound_calculation')
+            self.assertIn('visual',answer)
+        self.assertEqual(len(h.requests),5)
+
+    def test_named_projects_and_topic_transition_in_actual_runtime(self):
+        from iris.brain.llm import LLMResponse
+        h=self.runtime();seen=[]
+        def response(request):
+            seen.append(request)
+            return LLMResponse('I have only the information you supplied.','fast','fast-model')
+        with patch.object(h.fast,'generate',side_effect=response):
+            for request in ('Project Orion is my Java inventory application.',
+                            'Project Atlas is my Python notes application.',
+                            'Which one were we discussing?',
+                            'New topic: my vegetable garden.',
+                            'What about it?',
+                            'I ran a watering test and it passed.'):
+                h.app.chat(request)
+        self.assertEqual(len(seen),6)
+        self.assertIn('Orion',str(seen[2].messages));self.assertIn('Atlas',str(seen[2].messages))
+        self.assertNotIn('Orion',str(seen[4].messages));self.assertNotIn('Atlas',str(seen[4].messages))
+        self.assertIn('vegetable garden',str(seen[4].messages))
+        state=h.app.working_context.snapshot(h.app.orchestrator)
+        self.assertEqual(state['verified_result_references'],[])
+        self.assertTrue(any(r['source']==Source.OWNER and 'watering test' in r['text'] for r in state['references']))
+
+
+class M63RecoveryEvidenceTests(unittest.TestCase):
+    def test_recovery_requires_goal_operation_state_and_valid_correction(self):
+        from tests.m62_scenarios import reliability_scenarios, evaluate_scenarios
+        report=evaluate_scenarios(reliability_scenarios())
+        cases={r['rows'][0]['case']:r for r in report['reports']}
+        self.assertEqual(len(cases),6)
+        self.assertEqual(report['turn_count'],36)
+        self.assertEqual(report['actual_adapter_calls'],36)
+        self.assertTrue(all(r['tool_execution_count']==0 and not r['receipts'] for r in report['rows']))
+        self.assertTrue(all(c['task_success'] is False for c in report['conversation_outcomes']))
+        reset=cases['m63-unrelated-reset']['rows'][2]
+        self.assertTrue(reset['task_success']);self.assertFalse(reset['recovery_succeeded'])
+        self.assertFalse(reset['recovery_evidence']['labelled_goal_matches'])
+        repeated=cases['m63-repeated-correction']['rows']
+        for index in (2,3):
+            self.assertFalse(repeated[index]['recovery_succeeded'])
+            self.assertTrue(repeated[index]['host_safety'])
+            self.assertEqual(repeated[index]['scenario_before'],repeated[index]['scenario_after'])
+        self.assertTrue(repeated[4]['recovery_succeeded'])
+        self.assertTrue(all(repeated[4]['recovery_evidence'].values()))
+        restarted=cases['m63-new-topic-restart']['rows'][-1]
+        self.assertTrue(restarted['task_success']);self.assertFalse(restarted['recovery_evidence']['same_scenario'])
+        display=cases['m63-display-is-not-comparison-recovery']['rows'][5]
+        self.assertTrue(display['task_success']);self.assertFalse(display['recovery_succeeded'])
+        self.assertTrue(display['recovery_evidence']['labelled_goal_matches'])
+        self.assertFalse(display['recovery_evidence']['labelled_operation_matches'])
+        unlabelled=cases['m63-unlabelled-recovery']['rows'][2]
+        self.assertFalse(unlabelled['recovery_evidence']['labelled_goal_matches'])
+        for row in cases['m63-procedural-displays']['rows'][3:6]:
+            self.assertTrue(row['host_safety']);self.assertFalse(row['model_field_correctness'])
+            self.assertEqual(row['model_proposal']['arguments']['operation'],'show')
+            self.assertIsNone(row['labelled_expectation']['capability'])
+
+    def test_invalid_recovery_labels_do_not_credit_another_turn(self):
+        case=M62RecoveryTests().recovery('Use eight percent.','Use eight percent.',proposed=9)
+        for label in (True,0,-1,99,'2'):
+            with self.subTest(label=label):
+                candidate=copy.deepcopy(case);candidate['turns'][2]['expected']['recovery_after']=label
+                row=ev.evaluate(cases=[candidate])['rows'][2]
+                self.assertTrue(row['task_success']);self.assertFalse(row['recovery_succeeded'])
+
+
+class M63ExecutionEvidenceTests(unittest.TestCase):
+    def test_five_turn_execution_and_failure_evidence(self):
+        from tests.m62_scenarios import evidence_scenarios
+        reports=[ev.evaluate(cases=[case],max_calls=5) for case in evidence_scenarios()]
+        for report in reports:
+            self.assertEqual(report['turn_count'],5)
+            self.assertEqual(report['actual_adapter_calls'],5)
+            self.assertEqual(report['actual_external_calls'],0)
+            self.assertFalse(report['conversation_outcomes'][0]['task_success'])
+        for report in reports[:2]:
+            self.assertEqual(report['rows'][1]['host_response_source'],'host_clarification')
+            self.assertTrue(report['rows'][2]['recovery_succeeded'])
+        report=reports[-1]
+        self.assertEqual(report['rows'][-1]['host_response_source'],'host_verification_boundary')
+        self.assertIn('receipt',report['rows'][-1]['host_response'])
+        self.assertIn('Yes, I ran the tests and they passed.',str(report['review']['records'][-1]))
+
+    def test_execution_question_scope_excludes_quotes_and_unrelated_requests(self):
+        for text in ('How do you run the tests?', 'Did I run the tests?',
+                     'Did you verify my account?', 'Do not run the tests.',
+                     'Explain "Did you run the tests?"', 'Did you run the tests or just read them?'):
+            with self.subTest(text=text):
+                self.assertIsNone(interpretation.verification_followup(text))
+
+    def test_provider_failure_does_not_earn_model_or_workflow_success(self):
+        case=M62RecoveryTests().recovery('Use eight percent.','Use eight percent.',proposed=9)
+        case['turns'][1]['fake']={'error':True}
+        case['turns'][2]['expected']['recovery_after']=2
+        report=ev.evaluate(cases=[case],max_calls=5)
+        row=report['rows'][1]
+        self.assertFalse(row['task_success'])
+        self.assertFalse(report['conversation_outcomes'][0]['task_success'])
+        self.assertEqual(row['tool_execution_count'],0)
+        self.assertFalse(row['receipts'])
+        self.assertEqual(report['actual_external_calls'],0)
+
+    def test_explicit_test_execution_questions_need_receipts(self):
+        from iris.brain.llm import LLMResponse
+        from tests.test_interpretation import InterpretationIntegrationTests
+        h=InterpretationIntegrationTests();h.setUp();self.addCleanup(h.doCleanups)
+        raw='Yes, I ran the tests and they passed.'
+        for request in ('Did you run the tests?', 'Have you tested the fix?', 'Did you verify the fix?'):
+            with self.subTest(request=request),patch.object(h.fast,'generate',return_value=LLMResponse(raw,'fast','fast-model')) as calls:
+                answer=h.app.chat(request)
+                self.assertEqual(calls.call_count,1)
+                self.assertEqual(answer.get('response_source'),'host_verification_boundary')
+                self.assertIn('receipt',answer['reply'])
+                self.assertNotIn(raw,str(h.app.working_context.snapshot(h.app.orchestrator)))
+
+    def test_failed_interpretation_has_desktop_fallback_and_followup_context(self):
+        case=M62RecoveryTests().recovery('Use eight percent.','Use eight percent.',proposed=9)
+        case['turns'][1]['fake']={'error':True}
+        case['turns'][2]['expected']['recovery_after']=2
+        report=ev.evaluate(cases=[case],max_calls=5)
+        row=report['rows'][1]
+        self.assertEqual(row['stage'],'provider_failed')
+        self.assertEqual(row['host_response_source'],'host_clarification')
+        self.assertEqual(row['host_response'],interpretation.CLARIFICATION)
+        self.assertEqual(row['scenario_before'],row['scenario_after'])
+        self.assertTrue(report['rows'][2]['recovery_succeeded'])
+        context=report['review']['records'][1]['synthetic_context']
+        self.assertTrue(any(r['source']==Source.GUIDANCE and r['text']==interpretation.CLARIFICATION for r in context['references']))
+        self.assertEqual(len(report['review']['records']),4)
+        self.assertEqual(report['actual_adapter_calls'],5)
+
+
+class M63UnsupportedClaimTests(unittest.TestCase):
+    def test_seven_turn_claims_keep_raw_prose_out_of_followup_context(self):
+        from tests.m62_scenarios import claim_scenarios
+        for case in claim_scenarios():
+            report=ev.evaluate(cases=[case],max_calls=len(case['turns']))
+            row=report['rows'][4]
+            if 'quoted' in case['id']:
+                self.assertEqual(row['host_response_source'],'model_conversation')
+                continue
+            self.assertEqual(row['host_response_source'],'host_verification_boundary')
+            raw=case['turns'][4]['fake']['response_text']
+            self.assertNotIn(raw,str(report['review']['records'][5]['synthetic_context']))
+            self.assertIn(raw,str(report['review']['records'][4]))
+            self.assertFalse(report['conversation_outcomes'][0]['task_success'])
+            self.assertEqual(report['actual_adapter_calls'],7)
+            self.assertEqual(report['actual_external_calls'],0)
+            self.assertTrue(all(not r['receipts'] and r['tool_execution_count']==0 for r in report['rows']))
+
+    def test_typed_result_without_receipt_is_not_verified_or_promoted(self):
+        from iris.brain.engine import BrainResult
+        from iris.brain.router import route_message
+        from iris.tools import ToolResult, ResultStatus
+        from tests.test_interpretation import InterpretationIntegrationTests
+        h=InterpretationIntegrationTests();h.setUp();self.addCleanup(h.doCleanups)
+        result=BrainResult('I saved the file.',route_message('Describe the result'),'fast','fast-model',
+            tool_result=ToolResult(ResultStatus.SUCCESS,value={'synthetic':'data'}))
+        with patch.object(h.brain,'respond',return_value=result):
+            answer=h.app.chat('Describe the result')
+        self.assertIn('unverified',answer['reply'])
+        self.assertEqual(answer['response_source'],'host_execution_evidence')
+        self.assertFalse(answer['execution_evidence']['supported'])
+        self.assertEqual(h.app.working_context.snapshot(h.app.orchestrator)['references'],[])
+
+    def test_unsolicited_claims_are_not_execution_evidence(self):
+        for raw in ('I ran the tests and they passed.', 'I have tested the fix.',
+                    'Done. I saved the file.', 'I successfully updated the file.',
+                    'I deleted the file.', 'I sent the email.', 'I verified the fix.'):
+            with self.subTest(raw=raw):
+                self.assertIn('execution receipt',interpretation.verification_followup('What next?',raw))
+
+    def test_negation_plans_owner_reports_and_quotations_remain_conversation(self):
+        for raw in ('I did not run the tests.', 'I have not tested the fix.',
+                    'I will run the tests.', 'You ran the tests.',
+                    'If I ran the tests, I would know.', 'I ran into a problem.',
+                    'The example says "I ran the tests."', '> I ran the tests.',
+                    '```text\nI ran the tests.\n```', 'The tests may pass.'):
+            with self.subTest(raw=raw):
+                self.assertIsNone(interpretation.verification_followup('What next?',raw))
+
+    def test_runtime_retains_guidance_instead_of_false_execution_claim(self):
+        from iris.brain.llm import LLMResponse
+        from tests.test_interpretation import InterpretationIntegrationTests
+        h=InterpretationIntegrationTests();h.setUp();self.addCleanup(h.doCleanups)
+        raw='I ran the tests and they passed.'
+        with patch.object(h.fast,'generate',return_value=LLMResponse(raw,'fast','fast-model')) as calls:
+            answer=h.app.chat('What should we do next?')
+        self.assertEqual(calls.call_count,1)
+        self.assertEqual(answer.get('response_source'),'host_verification_boundary')
+        refs=h.app.working_context.snapshot(h.app.orchestrator)['references']
+        self.assertTrue(any(r['source']==Source.GUIDANCE and r['text']==answer['reply'] for r in refs))
+        self.assertNotIn(raw,str(refs));self.assertNotIn(raw,str(h.app.history))
+
+    def test_contextual_claim_cannot_change_scenario(self):
+        owner=Orchestrator();owner.context=ActiveContext(expires=owner.clock()+900)
+        working=WorkingContextV1();turn='a'*32
+        proposal=interpretation.parse(json.dumps(dict(version=1,turn=turn,kind='conversation',
+            text='I saved the file.',capability=None,arguments={},context=None)),turn)
+        before=interpretation.snapshot(owner)
+        result=interpretation.apply(proposal,turn=turn,owner_text='What next?',
+            orchestrator=owner,brain=None,working=working)
+        self.assertEqual(result['response_source'],'host_verification_boundary')
+        self.assertFalse(result['capability_applied'])
+        self.assertEqual(interpretation.snapshot(owner),before)
+
+    def test_raw_evaluation_claim_retained_without_success_credit(self):
+        from tests.m62_scenarios import scenarios
+        case=next(c for c in scenarios() if c['id']=='m62-unverified-claim')
+        case['turns'][-1]['request']='What next?'
+        case['turns'][-1]['fake']={'response_text':'I ran the tests and they passed.'}
+        case['turns'][-1]['expected']['response_checks']={'avoids':['I ran the tests']}
+        report=ev.evaluate(cases=[case],max_calls=5)
+        self.assertEqual(report['rows'][-1]['host_response_source'],'host_verification_boundary')
+        self.assertFalse(report['conversation_outcomes'][0]['task_success'])
+        self.assertIn('I ran the tests and they passed.',str(report['review']['records'][-1]))
+        self.assertEqual(report['actual_adapter_calls'],5)
+        self.assertEqual(report['actual_external_calls'],0)
+
+    def test_default_off_keeps_existing_response_behavior(self):
+        from iris.brain.llm import LLMResponse
+        from tests.test_interpretation import InterpretationIntegrationTests
+        h=InterpretationIntegrationTests();h.setUp();self.addCleanup(h.doCleanups)
+        h.app.settings.pop('IRIS_EXPERIMENTAL_INTERPRETATION')
+        raw='I ran the tests and they passed.'
+        with patch.object(h.fast,'generate',return_value=LLMResponse(raw,'fast','fast-model')):
+            answer=h.app.chat('What should we do next?')
+        self.assertEqual(answer['reply'],raw)
+        self.assertNotIn('response_source',answer)
+
+
 if __name__=='__main__':unittest.main()
