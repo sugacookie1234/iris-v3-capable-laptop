@@ -81,6 +81,8 @@ class BenchmarkRouteTests(unittest.TestCase):
     def test_cli_authorized_path_with_injected_fake_transport(self):
         cases=self.cases()[:1]
         scope=hashlib.sha256(json.dumps(cases,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+        # Fresh CI checkouts do not contain the ignored result directory.
+        (evaluation.ROOT/'.local').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=evaluation.ROOT/'.local') as directory:
             def factory(run):
                 return LiveBenchmarkProvider(run,transport=lambda req,_:LLMResponse('Synthetic review response','openrouter',req.model,12,4))
