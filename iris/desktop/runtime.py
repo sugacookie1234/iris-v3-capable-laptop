@@ -118,6 +118,7 @@ class DesktopRuntime:
         self._plan_run = None
         self._projects = None
         self._selected_project = None
+        self._project_assistant = None
         self.turn_lock = threading.Lock()
         self.approval_lock = threading.Lock()
         self.pending = None
@@ -142,6 +143,8 @@ class DesktopRuntime:
                 self.autonomy.start()
 
     def close(self):
+        if self._project_assistant is not None:
+            self._project_assistant.cancelled = True
         if self._plan_run is not None:
             self._plan_run.cancel(self._plan_run.plan.id)
         with self._autonomy_lock:
@@ -494,6 +497,59 @@ class DesktopRuntime:
             return DesktopCommands.answer('I kept your action history.')
         return self.vault_commands.handle(command)
 
+    def _assistant_command(self, text):
+        request = text.lower().strip().rstrip('.!?')
+        if request in ('inspect my programming project', 'iris, inspect my programming project', 'inspect my project'):
+            text = '/assist'
+        if text != '/assist' and not text.startswith('/assist '):
+            return None
+        from iris.generalist.project_assistant import ProjectAssistant
+        if self._project_assistant is None:
+            self._project_assistant = ProjectAssistant(self)
+        assistant = self._project_assistant
+        parts = text.split(maxsplit=2)
+        action = parts[1] if len(parts)>1 else 'help'
+        value = parts[2] if len(parts)>2 else ''
+        try:
+            if action == 'select':
+                reply = assistant.select(value.strip().strip('"'))
+            elif action == 'inspect':
+                paths = [p.strip() for p in value.split('|') if p.strip()]
+                reply = assistant.inspect(paths)
+            elif action == 'checkpoint':
+                reply = assistant.checkpoint()
+            elif action == 'recall':
+                project = self._project_store().get(value)
+                reply = project['title']+'\n'+project['description']+'\nHistorical checkpoint only. Reselect the local project and inspect again; no selection or approval was restored.'
+            elif action == 'checkpoints':
+                reply = '\n'.join(p['id']+' — '+p['title'] for p in self._project_store().list()) or 'No saved checkpoints.'
+            elif action == 'brief':
+                if value != 'openjarvis' or assistant.report is None:
+                    raise ValueError('Inspect first, then explicitly select /assist brief openjarvis.')
+                from iris.integrations.openjarvis import project_brief
+                reply = project_brief(assistant.report,selected=True,cancelled=lambda:assistant.cancelled)['text']
+            elif action == 'patch':
+                import json
+                from iris.generalist.continuity import unique_pairs
+                reply = assistant.preview_patch(json.loads(value,object_pairs_hook=unique_pairs))
+            elif action == 'approve-patch':
+                identifier,digest = value.split()
+                reply = assistant.approve_patch(identifier,digest)
+            elif action == 'clear':
+                assistant.cancelled=True
+                self._project_assistant=None
+                reply='Project deselected. No selection, pending patch or approval is retained.'
+            else:
+                reply=('Project Assistant: explicitly select a local folder with /assist select <absolute path>. '
+                    'Then /assist inspect README.md | docs/VALIDATION.md (or name your own exact files). '
+                    'Use /assist checkpoint to approve a private historical summary, /assist checkpoints to list, '
+                    '/assist recall <id> after restart, /assist brief openjarvis for the optional offline component, '
+                    'or /assist clear to deselect. No provider calls or source edits. The Projects button provides these controls.')
+        except (ValueError,OSError,RuntimeError):
+            reply='Project request could not be validated or completed. Check the selected directory, exact relative files, source hashes and current checkpoint ID. No edit, test run or push was authorized.'
+        return {'reply':reply,'spoken_reply':reply.split('\n')[0], 'route':'LOCAL','public_context':False,
+                'project_assistant':True}
+
     def _project_store(self):
         if self._projects is None:
             from iris.generalist.continuity import ProjectContinuity
@@ -737,6 +793,11 @@ class DesktopRuntime:
             message = ('Cancellation requested. Completed reads are not undone.' if changed
                        else 'No active matching plan was cancelled.')
             return {'reply':message,'spoken_reply':message,'route':'LOCAL','public_context':False}
+        if text.strip() == '/assist cancel' and mode == 'auto':
+            if self._project_assistant is not None:
+                self._project_assistant.cancelled = True
+            return {'reply':'Project inspection cancellation requested. Completed reads are not undone.',
+                'spoken_reply':'Cancellation requested.','route':'LOCAL','public_context':False}
         if not self.turn_lock.acquire(blocking=False):
             raise BusyError('IRIS is finishing another request.')
         started = time.monotonic()
@@ -744,6 +805,9 @@ class DesktopRuntime:
         capture_history = () if self._context_enabled() else tuple(self.history[-8:])
         try:
             text = text.strip()
+            assistant_answer = self._assistant_command(text) if mode == 'auto' else None
+            if assistant_answer is not None:
+                return assistant_answer
             project_answer = self._project_command(text)
             if project_answer is not None:
                 return project_answer

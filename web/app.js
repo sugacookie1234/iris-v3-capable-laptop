@@ -263,6 +263,16 @@ $('wake').onclick=activate;$('muteBtn').onclick=()=>micPaused?activate():pauseMi
 window.addEventListener('pagehide',()=>{disposed=true;cancelFollowUp();activationVersion++;activating=false;monitor?.stop();stopSpeaking();recordedInput?.cancel();widgets.stop();organization?.stop();jobs?.stop();clearInterval(clockTimer);clearTimeout(approvalTimer);clearTimeout(toastTimer);});
 function panel(title){panelVersion++;jobPanelView=title==='Jobs'?'list':null;experiencePanelView=title==='Task memory';$('panelTitle').textContent=title;$('panelBody').replaceChildren();if(!$('panel').open)$('panel').showModal();return $('panelBody');}
 function paragraph(parent,text){const p=document.createElement('p');p.textContent=text;parent.append(p);return p;}
+function showProjects(){
+  const body=panel('Project Assistant');
+  if(typeof renderProjects!=='function'){paragraph(body,'Project controls are unavailable. Type /assist in chat.');return;}
+  renderProjects(body,{document,onCommand:async text=>{
+    if(busy)throw new Error('IRIS is finishing another request.');
+    busy=true;
+    try{return await api('/api/chat',{text,mode:'auto'});}finally{busy=false;}
+  },onCancel:()=>api('/api/chat',{text:'/assist cancel',mode:'auto'})});
+}
+if($('projectsBtn'))$('projectsBtn').onclick=showProjects;
 $('closePanel').onclick=()=>$('panel').close();
 function renderJobPanel(){if(jobs&&jobPanelView==='list'&&$('panel').open){
   const body=$('panelBody');renderJobs(body,jobs.jobs,{document,onAction:jobAction,pending:pendingJobs});
@@ -388,9 +398,11 @@ function showHelp(){const body=panel('Just ask IRIS');const list=document.create
 $('infoBtn').onclick=showHelp;
 async function resetChat(){try{await api('/api/reset',{});stopSpeaking();logEl.replaceChildren();latestCouncil=null;$('routeLabel').textContent='AUTOMATIC REASONING';if($('panel').open)$('panel').close();await reply('New conversation. Your saved memories and tasks are still here.');}catch(error){toast(error.message);}}
 async function pollApproval(){if(disposed)return;try{const data=await api('/api/approval');if(disposed)return;
-  if(data.pending&&data.pending.id!==pendingId){cancelFollowUp(true);pendingId=data.pending.id;$('approvalText').textContent=data.pending.summary;if($('panel').open)$('panel').close();if(!$('approval').open)$('approval').showModal();speak('Please confirm. '+data.pending.summary+'. Double clap, then say approve or cancel.');}
+  if(data.pending&&data.pending.id!==pendingId){cancelFollowUp(true);pendingId=data.pending.id;$('approvalText').textContent=data.pending.summary;if($('panel').open&&$('panelTitle').textContent!=='Project Assistant')$('panel').close();if(!$('approval').open)$('approval').showModal();speak('Please confirm. '+data.pending.summary+'. Double clap, then say approve or cancel.');}
   else if(!data.pending&&pendingId){pendingId=null;$('approval').close();}
 }catch{}finally{if(!disposed)approvalTimer=setTimeout(pollApproval,600);}}
 async function answerApproval(approved){if(!pendingId)return;const id=pendingId;pendingId=null;$('approval').close();recordedInput?.cancel();stopSpeaking();try{await api('/api/approval',{id,approved});setState(busy?'thinking':'idle');}catch(error){toast(error.message);}}
 $('approveBtn').onclick=()=>answerApproval(true);$('declineBtn').onclick=()=>answerApproval(false);$('approval').addEventListener('cancel',event=>{event.preventDefault();answerApproval(false);});
 pollApproval();
+
+window.irisDesktopReady=true;

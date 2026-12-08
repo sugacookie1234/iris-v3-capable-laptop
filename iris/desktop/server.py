@@ -288,6 +288,8 @@ class Handler(BaseHTTPRequestHandler):
                   '/jobs.js': ('jobs.js', 'text/javascript'),
                   '/experiences.js': ('experiences.js', 'text/javascript'),
                   '/business.js': ('business.js', 'text/javascript'),
+                  '/projects.js': ('projects.js', 'text/javascript'),
+                  '/desktop-loader.js': ('desktop-loader.js', 'text/javascript'),
                   '/visual': ('visual-workspace.html', 'text/html; charset=utf-8'),
                   '/visual-workspace.js': ('visual-workspace.js', 'text/javascript'),
                   '/visual-workspace.css': ('visual-workspace.css', 'text/css'),

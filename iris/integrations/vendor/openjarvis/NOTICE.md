@@ -1,0 +1,1 @@
+Unmodified OpenJarvis component source from https://github.com/open-jarvis/OpenJarvis at b70395464f69dab93b7c901bf2bf1745f529906a. Apache-2.0; original LICENSE included. The IRIS loader bypasses package initializers; upstream module bodies are unchanged. See manifest.json for original dotted module names and SHA-256 hashes. No upstream root NOTICE file existed at this revision.

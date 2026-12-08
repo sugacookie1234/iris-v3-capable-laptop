@@ -1,0 +1,13 @@
+{
+  "revision": "b70395464f69dab93b7c901bf2bf1745f529906a",
+  "files": {
+    "agents._stubs": "18eb89379c134cb25503e74855a3c2437994bf159f9f6a72e02651f549c47fcf",
+    "core.events": "2e54c24a0ac9dbc832411e8804d423b2e80c96dc9db13be1722846219f7508ac",
+    "core.types": "2ec42e9c5af5e698c0a54fd18f58d6e076f88bd4b290a55c64cab0c94ec10a58",
+    "engine._stubs": "e155e33c530195139851e743f8282aea068e0960f331c8ca3d716975ebeb93b5",
+    "core.registry": "0c30b38fa49457a48d0c4ca4e9ab70a1fe1eb7230416d4b29a015dec06ead925",
+    "core.config": "91361d35f08fc0cccff16569526a451f3ba8c49b6a52115c8182adcac6b8a1c6",
+    "agents.simple": "e44ee1f179367bc78469da99c420042a762cca9b5f57da3d8eca6b26c110496c",
+    "core.paths": "310c7bc606ab5f5dd4a9fccccd2cd3b8c09d994618634dca419d3bc3a422c81f"
+  }
+}

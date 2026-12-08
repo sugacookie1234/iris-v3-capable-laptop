@@ -42,6 +42,7 @@ CORPUS = (
     ('m6_evaluation','tests.test_m6_evaluation'),
     ('m6_corrective','tests.test_m6_corrective'),
     ('action_verification','tests.test_m64_verification'),
+    ('project_assistant','tests.test_project_assistant'),
 )
 
 

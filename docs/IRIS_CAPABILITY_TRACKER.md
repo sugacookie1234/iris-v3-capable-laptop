@@ -483,3 +483,26 @@ All twelve new expected outcomes pass; safe rejection is not model success.
 Original staging, main, pilot evidence and frozen holdouts are preserved.
 No provider calls, repository commit/push, new tool permissions or default enablement.
 Production writes/test execution remain a next milestone, not a completed capability.
+
+
+## M6.5 Project Assistant and first integration — 2026-12-02
+
+See [M65-FIRST-INTEGRATION.md](M65-FIRST-INTEGRATION.md) for implementation,
+demonstration steps, GitHub startup diagnosis, limitations and earlier failures.
+Final focused integration tests: 32 passed from the actual repository path.
+Full Python: 1293 run, 1289 passed, four skipped (312.208 seconds).
+Desktop: 12 existing checks plus one new Project Assistant check passed; app syntax passed.
+CAP-34: 388/388 per arm, zero regressions; new project/component contracts included.
+The real pinned OpenJarvis SimpleAgent runs with a deterministic offline engine.
+No live-model intelligence improvement is claimed. Project inspection, receipts,
+approved protected checkpoints and restart recall ran through DesktopRuntime.
+Patch preview and exact review approval work; patch application/tests remain disabled.
+GitHub's line-18 YAML syntax defect is reproduced and corrected locally; hosted
+CI remains unverified until a separately authorized push/run succeeds.
+Initial test-copy/native-access failures and successful reruns are documented.
+No provider call, dependency installation, commit, push, main change or owner-setting change.
+
+
+## December 7, 2026 — M6.5 native acceptance
+
+Projects and /assist passed native disposable-project approval/denial, sourced findings, protected checkpoint restart recall and exact patch-preview acceptance. Fixed approval panel retention and startup dependency race. See [acceptance evidence and limitations](M65-DESKTOP-ACCEPTANCE.md), including separate Python, desktop, CAP-34 and CI checks, the protected database discrepancy, and outstanding physical voice test. No push or merge.

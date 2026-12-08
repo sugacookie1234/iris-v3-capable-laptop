@@ -248,6 +248,19 @@ function app({recording=true,desktop=false,nativeWindow=desktop,microphonePermis
   overlapping.autoEnd=true;resolveChat({reply:'Second response.',route:'FAST'});await nextRequest;
   assert.equal(overlapping.run('busy'),false);
 
+  // A real desktop approval must leave the Project Assistant form underneath it.
+  const projectApproval=app();await projectApproval.flush();
+  projectApproval.run("panel('Project Assistant')");
+  const formChildren=projectApproval.elements.panelBody.children;
+  projectApproval.responses['/api/approval']={pending:{id:'project-read',summary:'Read README.md'}};
+  await projectApproval.run('pollApproval()');await projectApproval.flush();
+  assert.equal(projectApproval.elements.panel.open,true,'Project results must not disappear behind a closed panel');
+  assert.equal(projectApproval.elements.approval.open,true,'Exact approval remains modal');
+  await projectApproval.elements.declineBtn.onclick();
+  assert.equal(projectApproval.elements.panel.open,true);
+  assert.equal(projectApproval.elements.panelBody.children,formChildren,'Approval must preserve the current form and result nodes');
+  projectApproval.window.emit('pagehide');
+
   const approvalPosts=()=>main.requests.filter(item=>item.url==='/api/approval'&&item.body);
   await main.run('send("approve")');assert.equal(approvalPosts().length,0,'Approval is scoped to a visible pending action');
   main.responses['/api/approval']={pending:{id:'action-a',summary:'Open a test document'}};

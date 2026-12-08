@@ -5,18 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#050d15">
 <title>I.R.I.S.</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700&family=Rajdhani:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="/desktop.css">
 </head>
 <body class="state-idle">
+  <div id="desktopStartup" role="status"><span id="desktopStartupText">Starting the local interface…</span> <button id="desktopReload" hidden>Reload interface</button></div>
   <header class="topbar">
     <div class="brand"><h1>I.R.I.S.</h1><span>PERSONAL INTELLIGENCE</span></div>
     <div class="timepiece" aria-label="Current local time"><div class="time-digits"><time id="clock">--:--</time><span id="clockSeconds">--</span></div><div id="clockDate" class="eyebrow"></div></div>
     <div class="connection"><span class="signal-dot" id="standbyDot"></span><span id="standbyLabel">READY TO CONNECT</span></div>
   </header>
-  <main>
+  <main inert>
     <div class="dashboard">
       <section class="widget weather-widget" aria-labelledby="weatherTitle">
         <div class="widget-heading"><h2 id="weatherTitle">LOCAL WEATHER</h2><span class="widget-mark">01</span></div>
@@ -51,9 +49,9 @@
       <div class="log" id="log" role="log" aria-live="polite"><p id="emptyLog" class="empty-log">A quiet space. Just ask.</p></div>
     </section>
   </main>
-  <footer>
+  <footer inert>
     <form id="typeForm"><label for="typeBox" class="sr-only">Message IRIS</label><input id="typeBox" placeholder="Or type a request…" autocomplete="off"><button type="submit" aria-label="Send message">↗</button></form>
-    <div class="footer-line"><span id="details">Fish voice · local fallback</span><div class="quiet-actions"><button id="businessBtn" class="text-button">Business</button><span>·</span><button id="jobsBtn" class="text-button">Jobs</button><span>·</span><button id="activityBtn" class="text-button">Activity</button><span>·</span><button id="muteBtn" class="text-button" aria-pressed="false">Pause mic</button><span>·</span><button id="infoBtn" class="text-button">Voice commands</button></div></div>
+    <div class="footer-line"><span id="details">Fish voice · local fallback</span><div class="quiet-actions"><button id="projectsBtn" class="text-button">Projects</button><span>·</span><button id="businessBtn" class="text-button">Business</button><span>·</span><button id="jobsBtn" class="text-button">Jobs</button><span>·</span><button id="activityBtn" class="text-button">Activity</button><span>·</span><button id="muteBtn" class="text-button" aria-pressed="false">Pause mic</button><span>·</span><button id="infoBtn" class="text-button">Voice commands</button></div></div>
     <p id="jobsHint" class="jobs-hint" role="status"></p>
     <p id="organizationHint" class="organization-hint" role="status"></p>
   </footer>
@@ -61,6 +59,6 @@
   <audio id="voice" preload="none"></audio>
   <dialog id="panel"><div class="dialog-head"><h2 id="panelTitle"></h2><button id="closePanel">Close</button></div><div id="panelBody"></div></dialog>
   <dialog id="approval"><div class="eyebrow">YOUR CONFIRMATION</div><h2>Review action</h2><pre id="approvalText"></pre><p>Double clap, then say “approve” or “cancel”.</p><button id="approveBtn">Approve</button><button id="declineBtn">Decline</button></dialog>
-  <script src="/pair.js"></script><script src="/clap.js"></script><script src="/voice-input.js"></script><script src="/standby.js"></script><script src="/native-standby.js"></script><script src="/dashboard.js"></script><script src="/organizer.js"></script><script src="/jobs.js"></script><script src="/experiences.js"></script><script src="/business.js"></script><script src="/visuals.js"></script><script src="/app.js"></script>
+  <script src="/pair.js"></script><script src="/desktop-loader.js"></script>
 </body>
 </html>
