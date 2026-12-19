@@ -21,6 +21,8 @@ def sample_audio():
 
 
 def main():
+    from iris.local_temp import keep_temp_local
+    keep_temp_local()
     settings = effective_environment()
     audio = sample_audio()
     print('Testing local speech on a six-second public recording. First load can take a while.', flush=True)

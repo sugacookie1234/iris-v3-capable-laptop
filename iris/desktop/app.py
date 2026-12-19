@@ -165,6 +165,8 @@ def notify_error(message):
 
 
 def main(argv=None):
+    from iris.local_temp import keep_temp_local
+    keep_temp_local()
     parser = argparse.ArgumentParser(description='Open IRIS in its own Windows desktop window.')
     parser.add_argument('--port', type=int, default=8766)
     args = parser.parse_args(argv)

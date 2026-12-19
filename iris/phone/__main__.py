@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def main(argv=None):
+    from iris.local_temp import keep_temp_local
+    keep_temp_local()
     parser = argparse.ArgumentParser(description='IRIS phone connection; no desktop APIs are exposed.')
     commands = parser.add_subparsers(dest='command')
     commands.add_parser('serve', help='Receive signed phone callbacks until Ctrl+C.')

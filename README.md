@@ -157,6 +157,9 @@ Voice URLs contain short-lived one-use tickets, not response text or API keys.
 On Windows, `.local/config.dpapi` uses Windows DPAPI encryption for the current account.
 `.local/` also contains SQLite memories, tasks and goals and is ignored by Git.
 Those SQLite records are local plaintext; DPAPI protects configuration, not all personal records.
+Temporary files (voice clips, pilot scratch folders, backup staging), the pip cache and the Hugging Face
+cache are kept in `.local/tmp`, `.local/pip-cache` and `.local/huggingface`, so IRIS stays on the drive it
+is installed on instead of filling the system drive. Explicit `HF_HOME` or `PIP_CACHE_DIR` values win.
 Do not publish `.local/`, API keys, or personal vault contents.
 
 Desktop entry points use native Windows file handles for bounded workspace/vault/calendar reads

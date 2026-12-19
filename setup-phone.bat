@@ -1,6 +1,11 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+rem Keep pip downloads and temp files with IRIS, not on the system drive.
+if not exist ".local\tmp" mkdir ".local\tmp"
+set "TEMP=%~dp0.local\tmp"
+set "TMP=%~dp0.local\tmp"
+set "PIP_CACHE_DIR=%~dp0.local\pip-cache"
 title IRIS phone setup
 if not exist ".venv\Scripts\python.exe" (
   echo Run setup.bat first.

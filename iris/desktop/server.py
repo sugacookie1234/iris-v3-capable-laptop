@@ -549,6 +549,8 @@ def open_browser(url):
 
 def main(argv=None):
     from iris.desktop.instance import AlreadyRunning, instance_guard
+    from iris.local_temp import keep_temp_local
+    keep_temp_local()
     parser = argparse.ArgumentParser(description='IRIS unified desktop assistant')
     parser.add_argument('--port', type=int, default=8766)
     parser.add_argument('--no-browser', action='store_true')
