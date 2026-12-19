@@ -11,6 +11,7 @@ from iris.terminal import chat, create_brain, load_config
 from iris.memory.store import MemoryStore
 from iris.tasks.store import TaskStore
 from iris.main import main as run_iris
+from tests.usage_isolation import setUpModule  # noqa: F401  keeps the real usage budget untouched
 
 
 class PreflightTests(unittest.TestCase):

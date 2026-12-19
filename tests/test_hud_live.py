@@ -26,6 +26,7 @@ from iris.voice_clap import _VoskTranscriber
 from iris.voice.microphone import SoundDeviceOneShotInput
 from iris.voice_once import main
 from tests.test_voice_microphone import FakeAudioModule, FakeClock
+from tests.usage_isolation import setUpModule  # noqa: F401  keeps the real usage budget untouched
 
 
 class LiveHUDTests(unittest.TestCase):

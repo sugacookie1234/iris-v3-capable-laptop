@@ -13,6 +13,7 @@ from iris.desktop.organizer import ConversationOrganizer
 from iris.goals.store import GoalStore
 from iris.tasks.store import TaskStore
 from iris.terminal import load_config
+from tests.usage_isolation import setUpModule  # noqa: F401  keeps the real usage budget untouched
 
 
 class OrganizerTests(unittest.TestCase):

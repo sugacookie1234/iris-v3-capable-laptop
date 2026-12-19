@@ -13,6 +13,7 @@ from iris.brain.llm import emit_timing
 from iris.memory.store import MemoryStore
 from iris.terminal import chat, create_brain, load_config
 from tests.test_openai_compatible import FakeHTTPResponse
+from tests.usage_isolation import setUpModule  # noqa: F401  keeps the real usage budget untouched
 
 
 class ProviderTimingTests(unittest.TestCase):
@@ -53,7 +54,9 @@ class ProviderTimingTests(unittest.TestCase):
             self.assertEqual(len(payload["messages"]), 2)
             self.assertEqual(payload["max_tokens"], 1500)
             self.assertFalse(payload["stream"])
-            self.assertNotIn("tools", payload)
+            # Read-only lookups are offered on every message; nothing that changes records.
+            offered = {tool["function"]["name"] for tool in payload["tools"]}
+            self.assertEqual(offered, {"tasks_list", "goals_list", "daily_briefing"})
         finally:
             connection.close()
             server.shutdown()
