@@ -74,6 +74,8 @@ class DesktopRuntime:
             self.action_history.register(executor.specifications())
             executor.observer = self.action_history
         self.brain._tool_approval = self._tool_approval
+        # Record changes proposed in conversation always ask, even with automatic organisation on.
+        self.brain._write_approval = self._ask_approval
         self.brain._runtime_context = (
             'You are IRIS in a local Windows desktop interface, also available in Chrome. Your answers can be spoken aloud. '
             'Use concise natural sentences for ordinary conversation; give detail when requested. '
@@ -207,6 +209,10 @@ class DesktopRuntime:
                 and plan.spec.name in {'tasks_create', 'tasks_complete', 'tasks_delete',
                                       'goals_create', 'goals_update', 'goals_complete'}):
             return Approval(plan.id, True)
+        return self._ask_approval(plan, cancelled)
+
+    def _ask_approval(self, plan, cancelled=None):
+        """Show the prepared action to the owner; no standing permission applies."""
         summary = plan.confirmation_summary
         if plan.spec.name.startswith('desktop_'):
             # Keep the exact prepared action/path visible, without reading tool

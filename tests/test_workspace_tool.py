@@ -116,7 +116,7 @@ class WorkspaceToolTests(unittest.TestCase):
         self.assertEqual(result.tool_result.value["text"], "safe text")
         self.assertEqual(result.provider, "terminal")
         prompt = generate.call_args.args[0].messages[0].content
-        self.assertIn("native tool call", prompt)
+        self.assertIn("over several steps", prompt)
         self.assertNotIn("shell", prompt.lower().split("# read-only tool policy")[-1].split("registered tools")[0])
 
     @patch("iris.terminal.OpenAICompatibleProvider.generate")
@@ -142,7 +142,8 @@ class WorkspaceToolTests(unittest.TestCase):
         first_followup = generate.call_args_list[1].args[0]
         second_followup = generate.call_args_list[2].args[0]
         self.assertEqual({tool.name for tool in first_request.tools}, {"workspace_list", "workspace_read"})
-        self.assertFalse(first_followup.tools)
+        # The follow-up may chain another read; the direct "Read README.md" path stays tool-free.
+        self.assertEqual({tool.name for tool in first_followup.tools}, {"workspace_list", "workspace_read"})
         self.assertFalse(second_followup.tools)
         self.assertEqual(first_followup.messages[-1].role.value, "tool")
         self.assertIn("README.md", second_followup.messages[-1].content)

@@ -260,8 +260,8 @@ class OpenAICompatibleProviderTests(unittest.TestCase):
         self.assertEqual(call_message["tool_calls"][0]["id"], "call_groq_1")
         self.assertEqual(tool_message["tool_call_id"], "call_groq_1")
         self.assertIn("course.md", tool_message["content"])
-        self.assertNotIn("tools", followup)
-        self.assertNotIn("tool_choice", followup)
+        # Follow-ups keep advertising tools so read-only lookups can chain.
+        self.assertIn("obsidian_search", [tool["function"]["name"] for tool in followup["tools"]])
 
     @patch(
         "iris.brain.providers.openai_compatible.urlopen"

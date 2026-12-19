@@ -284,12 +284,12 @@ class BrainEngineTests(unittest.TestCase):
 
         self.assertEqual(
             fast.requests[0].options.max_tokens,
-            500,
+            1500,
         )
 
         self.assertEqual(
             deep.requests[0].options.max_tokens,
-            1600,
+            4000,
         )
 
     def test_council_executes_all_three_stages(self) -> None:

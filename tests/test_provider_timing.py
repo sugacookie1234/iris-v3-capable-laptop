@@ -51,7 +51,7 @@ class ProviderTimingTests(unittest.TestCase):
             self.assertEqual(bodies[0], bodies[1])
             payload = json.loads(bodies[0])
             self.assertEqual(len(payload["messages"]), 2)
-            self.assertEqual(payload["max_tokens"], 500)
+            self.assertEqual(payload["max_tokens"], 1500)
             self.assertFalse(payload["stream"])
             self.assertNotIn("tools", payload)
         finally:

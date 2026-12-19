@@ -626,3 +626,16 @@ See [implementation, exact owner demonstration and live limitations](M611-WINDOW
 The first final-snapshot rerun on December 14 was interrupted by a full C: drive and is not counted as a pass. Only this sprint's generated test copy/evidence were moved to D:, and subsequent test TEMP/TMP and logs were directed to D:. No owner files were deleted; the disk recovery itself changed no implementation, assertions or deadlines, and the interrupted log is retained. The earlier pre-safeguard full pass remains historical evidence; the final D: run supplies the final result.
 
 The first D: recovery run passed 1409 tests with 4 skipped. A final review then added rejection of hard-linked files before reading/editing disposable documents; the existing containment test was extended without adding synthetic cases. The final Python, desktop and CAP-34 gates were run again on the final source after that safeguard. All earlier logs remain retained.
+
+### 2026-12-19 Phase 1 multi-step tool loop (Claude)
+
+Date: 2026-12-19
+Capability IDs: CAP-02, CAP-21, CAP-32
+PR / commit: branch `phase1/agent-loop` (commit with subject `[Claude] Add bounded multi-step tool loop`)
+Status before -> after: unchanged (IN-PROGRESS / REPO-REPORTED); automated tests only
+Code paths changed: `iris/brain/engine.py` (`_run_tool_loop`, `_loop_call`, token limits), `iris/desktop/runtime.py` (`_ask_approval`)
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1422 run, OK (4 skipped); `node --check` on desktop checks and web scripts passed
+Live/manual test + device/provider: none; no provider contacted
+Privacy/cost/permission impact: up to 5 tool steps / 8 calls per message; record-changing tools only in step 1 and always owner-approved (standing permission no longer covers conversational changes); free default model unchanged, no paid service enabled
+Unresolved limitations: real-model planning quality unmeasured; tool choice still keyword-gated
+Next action: owner-approved live check with the free model; then model-chosen tool routing. See [PHASE1-AGENT-LOOP.md](PHASE1-AGENT-LOOP.md)
