@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "iris": {
+      "type": "stdio",
+      "command": ".venv/Scripts/python.exe",
+      "args": ["-m", "iris.mcp_server"],
+      "env": {}
+    }
+  }
+}

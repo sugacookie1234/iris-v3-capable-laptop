@@ -1,0 +1,88 @@
+"""IRIS MCP server: protocol handling and real tool calls on temporary data."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from iris.mcp_server import DATA_NOTICE, IrisTools, handle
+
+ROOT = Path(__file__).resolve().parents[1]
+SETTINGS = {"IRIS_PROVIDER_URL": "http://127.0.0.1:9", "IRIS_MODEL": "unused", "IRIS_TIMEZONE": "UTC"}
+
+
+class McpHandlerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.tools = IrisTools(Path(self.tmp.name), dict(SETTINGS))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def ask(self, method, params=None, identifier=1):
+        return handle({"jsonrpc": "2.0", "id": identifier, "method": method, "params": params or {}},
+                      lambda: self.tools)
+
+    def test_initialize_negotiates_a_supported_protocol(self):
+        reply = self.ask("initialize", {"protocolVersion": "2025-06-18"})["result"]
+        self.assertEqual(reply["protocolVersion"], "2025-06-18")
+        self.assertEqual(reply["serverInfo"]["name"], "iris")
+        self.assertIn("tools", reply["capabilities"])
+        self.assertEqual(self.ask("initialize", {"protocolVersion": "1999-01-01"})["result"]["protocolVersion"],
+                         "2025-06-18")
+
+    def test_notifications_get_no_reply(self):
+        self.assertIsNone(handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, lambda: self.tools))
+
+    def test_tools_are_annotated_read_only_or_destructive(self):
+        tools = {tool["name"]: tool for tool in self.ask("tools/list")["result"]["tools"]}
+        self.assertTrue(tools["tasks_list"]["annotations"]["readOnlyHint"])
+        self.assertFalse(tools["tasks_list"]["annotations"]["destructiveHint"])
+        self.assertTrue(tools["tasks_create"]["annotations"]["destructiveHint"])
+        self.assertIn("owner must approve", tools["tasks_create"]["description"])
+        self.assertEqual(tools["tasks_create"]["inputSchema"]["type"], "object")
+
+    def test_create_then_list_uses_the_data_folder(self):
+        created = self.ask("tools/call", {"name": "tasks_create", "arguments": {"title": "Call the bank"}})
+        self.assertFalse(created["result"]["isError"])
+        listed = self.ask("tools/call", {"name": "tasks_list", "arguments": {}})["result"]["content"][0]["text"]
+        self.assertTrue(listed.startswith(DATA_NOTICE))
+        self.assertIn("Call the bank", listed)
+        self.assertTrue((Path(self.tmp.name) / "tasks.sqlite3").exists())
+
+    def test_bad_calls_are_errors_not_crashes(self):
+        unknown = self.ask("tools/call", {"name": "shell", "arguments": {"cmd": "dir"}})["result"]
+        self.assertTrue(unknown["isError"])
+        invalid = self.ask("tools/call", {"name": "tasks_complete", "arguments": {}})["result"]
+        self.assertTrue(invalid["isError"])
+        self.assertEqual(self.ask("resources/list")["error"]["code"], -32601)
+
+
+class McpStdioTests(unittest.TestCase):
+    def test_server_speaks_json_rpc_over_stdio(self):
+        with tempfile.TemporaryDirectory() as data:
+            env = dict(os.environ, IRIS_MCP_DATA_DIR=data)
+            lines = [
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                            "clientInfo": {"name": "test", "version": "1"}}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                 "params": {"name": "tasks_list", "arguments": {}}},
+            ]
+            done = subprocess.run(
+                [sys.executable, "-m", "iris.mcp_server"], cwd=ROOT, env=env, timeout=60,
+                input="".join(json.dumps(line) + "\n" for line in lines),
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            replies = [json.loads(line) for line in done.stdout.splitlines()]
+            self.assertEqual([reply["id"] for reply in replies], [1, 2, 3])
+            self.assertIn("tasks_list", {tool["name"] for tool in replies[1]["result"]["tools"]})
+            self.assertFalse(replies[2]["result"]["isError"])
+
+
+if __name__ == "__main__":
+    unittest.main()
