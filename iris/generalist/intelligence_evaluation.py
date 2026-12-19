@@ -39,6 +39,7 @@ CORPUS = ROOT / 'tests/fixtures/intelligence_development.json'
 CONVERSATION_CORPUS = ROOT / 'tests/fixtures/conversation_development.json'
 M6_CORPUS = ROOT / 'tests/fixtures/m6_development.json'
 M62_CORPUS = ROOT / 'tests/fixtures/m62_followup.json'
+M69_CORPUS = ROOT / 'tests/fixtures/m69_development.json'
 HOLDOUTS = ('interpretation_holdout.json', 'working_context_holdout.json', 'controlled_plan_holdout.json')
 METRICS = ('intent', 'capability', 'arguments', 'context', 'abstention', 'host_acceptance',
            'plan_validity', 'dependencies', 'argument_contract_validity', 'request_constraints',
@@ -108,7 +109,8 @@ def prompt_fingerprint():
     """Configuration fingerprint, not a claim of identical dynamically rendered prompts."""
     paths = ('config/identity.md','iris/identity.py','iris/brain/engine.py','iris/brain/router.py',
              'iris/brain/council.py','iris/generalist/interpretation.py','iris/generalist/controlled_plan.py',
-             'iris/memory/working.py','iris/generalist/intelligence_evaluation.py')
+             'iris/memory/working.py','iris/generalist/intelligence_evaluation.py',
+             'iris/generalist/project_assistant.py','iris/desktop/runtime.py','iris/desktop/commands.py')
     return hashlib.sha256(json.dumps({p:hashlib.sha256((ROOT/p).read_bytes()).hexdigest()
         for p in paths},sort_keys=True).encode()).hexdigest()
 
@@ -666,7 +668,7 @@ def main(argv=None):
     parser.add_argument('--provider')
     parser.add_argument('--model')
     parser.add_argument('--case',action='append',dest='case_ids')
-    parser.add_argument('--development-set',choices=('baseline','conversation','m6','m62'),default='baseline')
+    parser.add_argument('--development-set',choices=('baseline','conversation','m6','m62','m69'),default='baseline')
     parser.add_argument('--prompt-sha256')
     parser.add_argument('--scope-sha256')
     parser.add_argument('--authorize-provider-contact',action='store_true')
@@ -676,14 +678,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.mode=='real' and args.development_set=='conversation':
         parser.error('Conversation refinement cases are offline-only; no live scope is authorized here.')
-    cases = load_cases({'baseline':CORPUS,'conversation':CONVERSATION_CORPUS,'m6':M6_CORPUS,'m62':M62_CORPUS}[args.development_set])
+    cases = load_cases({'baseline':CORPUS,'conversation':CONVERSATION_CORPUS,'m6':M6_CORPUS,'m62':M62_CORPUS,'m69':M69_CORPUS}[args.development_set])
     if args.case_ids:
         if len(set(args.case_ids)) != len(args.case_ids) or set(args.case_ids)-{c['id'] for c in cases}:
             parser.error('Select distinct existing development case IDs.')
         cases = [c for c in cases if c['id'] in args.case_ids]
     scope = hashlib.sha256(json.dumps(cases,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     configuration = prompt_fingerprint()
-    if args.development_set in ('m6','m62'):
+    if args.development_set in ('m6','m62','m69'):
         scope = hashlib.sha256(json.dumps({'case_sha256':scope,'prompt_configuration_sha256':configuration},sort_keys=True).encode()).hexdigest()
     live = None
     if args.mode == 'real':
@@ -692,9 +694,11 @@ def main(argv=None):
             authorization = LiveAuthorization(args.provider,args.model,args.scope_sha256,args.max_calls,args.duration,
                 args.authorize_provider_contact,args.acknowledge_unknown_cost)
             authorization.validate()
+            if args.development_set=='m69' and (args.max_calls > 24 or args.duration > 300):
+                raise ValueError('M6.9 pilot is limited to 24 attempts and 300 seconds.')
             if args.development_set=='m62' and (args.max_calls != 5 or args.duration > 180):
                 raise ValueError('M6.2 follow-up requires five attempts and at most 180 seconds.')
-            if args.development_set in ('m6','m62') and args.prompt_sha256 != configuration:
+            if args.development_set in ('m6','m62','m69') and args.prompt_sha256 != configuration:
                 raise ValueError('Confirm the current prompt configuration fingerprint.')
             if not args.case_ids or scope != args.scope_sha256:
                 raise ValueError('Confirm explicit case IDs and their current fingerprint.')

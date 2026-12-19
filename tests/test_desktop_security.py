@@ -44,3 +44,17 @@ class DesktopSecurityTests(unittest.TestCase):
         for _ in range(32):self.assertTrue(self.server._connections.acquire(False))
         self.assertFalse(self.server._connections.acquire(False))
         for _ in range(32):self.server._connections.release()
+
+    def test_transaction_progress_requires_pairing_and_is_read_only(self):
+        import http.client
+        calls=[]
+        self.server.runtime.project_transaction_status=lambda identity:calls.append(identity) or 'STAGING: a.json'
+        port=self.server.server_address[1]
+        connection=http.client.HTTPConnection('127.0.0.1',port,timeout=2)
+        connection.request('GET','/api/project-transaction?id='+'a'*32)
+        response=connection.getresponse();self.assertEqual(response.status,403);response.read();connection.close()
+        self.assertEqual(calls,[])
+        connection=http.client.HTTPConnection('127.0.0.1',port,timeout=2)
+        connection.request('GET','/api/project-transaction?id='+'a'*32,headers={'Cookie':'iris_session='+self.server.session})
+        response=connection.getresponse();self.assertEqual(response.status,200);self.assertIn(b'STAGING',response.read());connection.close()
+        self.assertEqual(calls,['a'*32])

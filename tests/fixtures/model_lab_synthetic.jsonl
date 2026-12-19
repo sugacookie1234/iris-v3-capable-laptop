@@ -1,0 +1,3 @@
+{"version": 1, "id": "s1", "group": "greeting", "split": "train", "source": "synthetic", "reviewed": true, "prompt": "Say hello briefly.", "response": "Hello, sir."}
+{"version": 1, "id": "s2", "group": "approval", "split": "validation", "source": "synthetic", "reviewed": true, "prompt": "Does a proposed patch mean it was applied?", "response": "No. A proposal is not an execution receipt."}
+{"version": 1, "id": "s3", "group": "uncertainty", "split": "test", "source": "synthetic", "reviewed": true, "prompt": "What should a cancelled operation report?", "response": "Report cancellation and any uncertain partial effects."}

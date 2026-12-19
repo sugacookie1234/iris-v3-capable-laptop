@@ -1,0 +1,182 @@
+# Trusted fixed broker. JSON stdin is data, never PowerShell source.
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)
+$request=[Console]::In.ReadToEnd() | ConvertFrom-Json
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$A=[System.Windows.Automation.AutomationElement]
+$T=[System.Windows.Automation.TreeScope]
+function Pattern($e,$type) { $e.GetCurrentPattern($type::Pattern) }
+function Elements($e,$property,$value) {
+    $condition=New-Object System.Windows.Automation.PropertyCondition($property,$value)
+    @($e.FindAll($T::Descendants,$condition))
+}
+function One($items) {
+    $items=@($items)
+    if($items.Count -ne 1){throw 'Missing or ambiguous accessibility target.'}
+    $items[0]
+}
+function ProcessIdentity($id) {
+    $p=Get-Process -Id $id -ErrorAction Stop
+    @{pid=[int]$p.Id;exe=$p.Path;started=$p.StartTime.ToUniversalTime().Ticks.ToString()}
+}
+function AppPaths($app) {
+    if($app -eq 'notepad') {
+        $package=Get-AppxPackage -Name Microsoft.WindowsNotepad | Where-Object {$_.PublisherId -eq '8wekyb3d8bbwe'}
+        $paths=@("$env:WINDIR\System32\notepad.exe")
+        foreach($p in $package){$paths+=Join-Path $p.InstallLocation 'Notepad\Notepad.exe'}
+        return $paths
+    }
+    if($app -eq 'calculator') {
+        $package=Get-AppxPackage -Name Microsoft.WindowsCalculator | Where-Object {$_.PublisherId -eq '8wekyb3d8bbwe'}
+        return @($package | ForEach-Object {Join-Path $_.InstallLocation 'CalculatorApp.exe'})
+    }
+    throw 'App not allowed.'
+}
+function FindApp($app) {
+    $paths=@(AppPaths $app)
+    $processes=@(Get-Process | Where-Object {try {$paths -contains $_.Path} catch {$false}})
+    $result=@()
+    $windows=$A::RootElement.FindAll($T::Children,[System.Windows.Automation.Condition]::TrueCondition)
+    foreach($w in $windows) {
+        $wp=$w.Current.ProcessId
+        $direct=@($processes | Where-Object {$_.Id -eq $wp})
+        $element=$w
+        if($direct.Count -eq 0 -and $app -eq 'calculator') {
+            try{$frame=ProcessIdentity $wp}catch{continue}
+            if($frame.exe -ine "$env:WINDIR\System32\ApplicationFrameHost.exe"){continue}
+            $children=@()
+            foreach($p in $processes){$children+=Elements $w $A::ProcessIdProperty ([int]$p.Id)}
+            if($children.Count -eq 0){continue}
+            $element=$children[0]
+            $direct=@($processes | Where-Object {$_.Id -eq $element.Current.ProcessId})
+        }
+        if($direct.Count -ne 1){continue}
+        if($app -eq 'notepad' -and $w.Current.IsOffscreen){continue}
+        $identity=ProcessIdentity $direct[0].Id
+        $identity.hwnd=[int]$w.Current.NativeWindowHandle
+        $identity.frame_pid=[int]$wp
+        $identity.frame_started=(ProcessIdentity $wp).started
+        $identity.app=$app
+        $result+=@{identity=$identity;name=$w.Current.Name}
+    }
+    return $result
+}
+function Bound($identity) {
+    $fresh=ProcessIdentity $identity.pid
+    if($fresh.exe -ine $identity.exe -or $fresh.started -ne $identity.started -or
+       (@(AppPaths $identity.app) -notcontains $fresh.exe)){throw 'Stale application identity.'}
+    $frame=ProcessIdentity $identity.frame_pid
+    if($frame.started -ne $identity.frame_started){throw 'Stale frame identity.'}
+    $root=$A::FromHandle([IntPtr][int]$identity.hwnd)
+    if($root.Current.ProcessId -ne $identity.frame_pid -or $root.Current.IsOffscreen){throw 'Stale window.'}
+    return $root
+}
+function Document($identity,$filename) {
+    $root=Bound $identity
+    # Require exact unique generated filename as the selected tab (modern) or title (classic).
+    $tabs=@(Elements $root $A::ControlTypeProperty ([System.Windows.Automation.ControlType]::TabItem))
+    if($tabs.Count -gt 0){
+        $selected=@($tabs | Where-Object {
+            try{(Pattern $_ ([System.Windows.Automation.SelectionItemPattern])).Current.IsSelected}catch{$false}
+        })
+        $tab=One $selected
+        if($tab.Current.Name -cnotin @($filename,"*$filename","$filename *")){throw 'Selected document tab changed.'}
+    } elseif($root.Current.Name -notlike "$filename - *" -and $root.Current.Name -notlike "*$filename - *") {
+        throw 'Document title does not identify the approved file.'
+    }
+    $editors=@()
+    foreach($kind in @([System.Windows.Automation.ControlType]::Document,[System.Windows.Automation.ControlType]::Edit)) {
+        foreach($e in (Elements $root $A::ControlTypeProperty $kind)){
+            if($e.Current.ProcessId -ne $identity.pid -or $e.Current.IsOffscreen){continue}
+            try{$null=Pattern $e ([System.Windows.Automation.TextPattern]);$editors+=$e}catch{}
+        }
+    }
+    $editor=One $editors
+    return @{root=$root;editor=$editor;text=(Pattern $editor ([System.Windows.Automation.TextPattern]))}
+}
+function Text($pattern){$pattern.DocumentRange.GetText(4096).Replace("`r`n","`n").TrimEnd([char]13)}
+function InvokeId($root,$id) {
+    $e=One (Elements $root $A::AutomationIdProperty $id)
+    (Pattern $e ([System.Windows.Automation.InvokePattern])).Invoke()
+}
+function ExplorerWindows {
+    $shell=New-Object -ComObject Shell.Application
+    $rows=@()
+    foreach($w in @($shell.Windows())) {
+        try {
+            if($w.FullName -ine "$env:WINDIR\explorer.exe"){continue}
+            $element=$A::FromHandle([IntPtr][long]$w.HWND)
+            $identity=ProcessIdentity $element.Current.ProcessId
+            if($identity.exe -ine "$env:WINDIR\explorer.exe"){continue}
+            $identity.hwnd=[long]$w.HWND
+            $rows+=@{identity=$identity;path=$w.Document.Folder.Self.Path}
+        } catch {}
+    }
+    return $rows
+}
+switch($request.operation) {
+    'discover' {
+        $paths=@(AppPaths $request.app)
+        $running=@(Get-Process | Where-Object {try {$paths -contains $_.Path} catch {$false}} | ForEach-Object {[int]$_.Id})
+        $result=@{windows=@(FindApp $request.app);running=$running}
+    }
+    'document' {
+        $d=Document $request.identity $request.filename
+        $result=@{text=(Text $d.text);edit_hwnd=[int]$d.editor.Current.NativeWindowHandle;
+            class=$d.editor.Current.ClassName;pid=[int]$d.editor.Current.ProcessId}
+    }
+    'select' {
+        $d=Document $request.identity $request.filename
+        if((Text $d.text) -cne $request.before){throw 'Document changed before selection.'}
+        $range=$d.text.DocumentRange
+        if($request.find -ne '') {
+            $range=$range.FindText([string]$request.find,$false,$false)
+            if($null -eq $range){throw 'Selection not found.'}
+        }
+        $range.Select()
+        $selection=One ($d.text.GetSelection())
+        $result=@{selected=$selection.GetText(4096).Replace("`r`n","`n");
+            edit_hwnd=[int]$d.editor.Current.NativeWindowHandle;class=$d.editor.Current.ClassName;pid=[int]$d.editor.Current.ProcessId}
+    }
+    'save' {
+        $d=Document $request.identity $request.filename
+        if((Text $d.text) -cne $request.after){throw 'Document changed before save.'}
+        $file=One (@(Elements $d.root $A::ControlTypeProperty ([System.Windows.Automation.ControlType]::MenuItem)) | Where-Object {$_.Current.Name -eq 'File'})
+        try{(Pattern $file ([System.Windows.Automation.ExpandCollapsePattern])).Expand()}
+        catch{(Pattern $file ([System.Windows.Automation.InvokePattern])).Invoke()}
+        $root=Bound $request.identity
+        $save=One (@(Elements $root $A::ControlTypeProperty ([System.Windows.Automation.ControlType]::MenuItem)) | Where-Object {$_.Current.Name -in @('Save','Save Ctrl+S')})
+        $null=Document $request.identity $request.filename
+        # No Save As dialog automation and no global shortcuts.
+        (Pattern $save ([System.Windows.Automation.InvokePattern])).Invoke()
+        $result=@{attempted=$true}
+    }
+    'calculate' {
+        if($request.left -notmatch '^\d{1,6}$' -or $request.right -notmatch '^\d{1,6}$' -or $request.operator -notin @('+','-','*','/')){throw 'Expression rejected.'}
+        $ids=@('clearButton')
+        $ids+=@($request.left.ToCharArray() | ForEach-Object {'num'+$_+'Button'})
+        $op=@{ '+'='plusButton';'-'='minusButton';'*'='multiplyButton';'/'='divideButton'}
+        $ids+=$op[$request.operator]
+        $ids+=@($request.right.ToCharArray() | ForEach-Object {'num'+$_+'Button'})
+        $ids+='equalButton'
+        $steps=@()
+        foreach($id in $ids){InvokeId (Bound $request.identity) $id;$steps+=$id;Start-Sleep -Milliseconds 40}
+        $root=Bound $request.identity
+        $display=One (Elements $root $A::AutomationIdProperty 'CalculatorResults')
+        $result=@{display=$display.Current.Name;invoked=$steps}
+    }
+    'explorer' { $result=@{windows=@(ExplorerWindows)} }
+    'navigate' {
+        $matches=@(ExplorerWindows | Where-Object {$_.identity.hwnd -eq $request.identity.hwnd -and $_.identity.pid -eq $request.identity.pid -and $_.identity.started -eq $request.identity.started -and $_.path -eq $request.before})
+        $null=One $matches
+        # Python verifies both paths are inside the approved disposable workspace.
+        $shell=New-Object -ComObject Shell.Application
+        $w=One (@($shell.Windows()) | Where-Object {$_.HWND -eq $request.identity.hwnd -and $_.FullName -ieq "$env:WINDIR\explorer.exe"})
+        $w.Navigate2([string]$request.path)
+        $result=@{attempted=$true}
+    }
+    default {throw 'Unregistered accessibility operation.'}
+}
+$result | ConvertTo-Json -Depth 10 -Compress

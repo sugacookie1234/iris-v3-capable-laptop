@@ -43,6 +43,11 @@ CORPUS = (
     ('m6_corrective','tests.test_m6_corrective'),
     ('action_verification','tests.test_m64_verification'),
     ('project_assistant','tests.test_project_assistant'),
+    ('ufo_simulation', 'tests.test_ufo_notepad'),
+    ('disposable_execution', 'tests.test_project_execution'),
+    ('m67_foundations', 'tests.test_m67_foundations'),
+    ('multifile_transactions', 'tests.test_project_transactions'),
+    ('real_use_readiness', 'tests.test_m69_readiness'),
 )
 
 

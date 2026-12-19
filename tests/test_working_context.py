@@ -25,9 +25,13 @@ class WorkingContextTests(unittest.TestCase):
         anchor=ctx.snapshot(owner)['topic_reference']
         for index in range(15):
             remember(ctx,'follow-up '+str(index))
+            current=ctx.snapshot(owner)
+            self.assertEqual(current['topic_reference'],current['references'][-1]['id'])
         state=ctx.snapshot(owner)
         self.assertEqual(len(state['references']),4)
-        self.assertEqual(state['topic_reference'],anchor)
+        self.assertNotEqual(state['topic_reference'],anchor)
+        self.assertEqual(state['references'][-1]['text'],'follow-up 14')
+        self.assertNotIn('I have a programming assignment.',str(state))
         self.assertEqual(state['references'][0]['source'],Source.OWNER)
         self.assertLess(len(json.dumps(state)),6000)
         now[0]=11

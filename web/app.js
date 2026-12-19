@@ -211,6 +211,7 @@ async function voiceCommand(text,context={}){
 }
 async function send(text,context={}){
   text=text.trim();if(!text||disposed)return;
+  if(text.toLowerCase().replace(/[.!?]+$/,'')==='cancel the current operation'){const data=await api('/api/chat',{text:'/windows cancel',mode:'auto'});addLine('IRIS',data.reply);return;}
   const turn=cancelFollowUp();
   let answer=null,ownsRequest=false,spokenReply=null;
   try{
@@ -221,6 +222,7 @@ async function send(text,context={}){
     addLine('YOU',text);answer=addLine('IRIS','…');context.onAccepted?.();setState('thinking');
     const data=await api('/api/chat',{text,mode:'auto'});answer.textContent=data.reply;logEl.scrollTop=logEl.scrollHeight;
     if(data.job)jobs?.record(data.job);
+    if(data.open_projects||data.project_assistant||data.windows_productivity)showProjects(data);
     if(data.open_business)await showBusiness(true);
     else if(Array.isArray(data.business))await showBusiness();
     if(data.visual&&typeof renderVisual==='function'){try{renderVisual(answer,data.visual);}catch{toast('Visual unavailable; the text explanation is still available.');}}
@@ -263,14 +265,15 @@ $('wake').onclick=activate;$('muteBtn').onclick=()=>micPaused?activate():pauseMi
 window.addEventListener('pagehide',()=>{disposed=true;cancelFollowUp();activationVersion++;activating=false;monitor?.stop();stopSpeaking();recordedInput?.cancel();widgets.stop();organization?.stop();jobs?.stop();clearInterval(clockTimer);clearTimeout(approvalTimer);clearTimeout(toastTimer);});
 function panel(title){panelVersion++;jobPanelView=title==='Jobs'?'list':null;experiencePanelView=title==='Task memory';$('panelTitle').textContent=title;$('panelBody').replaceChildren();if(!$('panel').open)$('panel').showModal();return $('panelBody');}
 function paragraph(parent,text){const p=document.createElement('p');p.textContent=text;parent.append(p);return p;}
-function showProjects(){
+function showProjects(initial){
   const body=panel('Project Assistant');
   if(typeof renderProjects!=='function'){paragraph(body,'Project controls are unavailable. Type /assist in chat.');return;}
-  renderProjects(body,{document,onCommand:async text=>{
+  renderProjects(body,{document,initial,onCommand:async text=>{
+    if(text==='/notepad cancel'||text==='/windows cancel')return api('/api/chat',{text,mode:'auto'});
     if(busy)throw new Error('IRIS is finishing another request.');
     busy=true;
     try{return await api('/api/chat',{text,mode:'auto'});}finally{busy=false;}
-  },onCancel:()=>api('/api/chat',{text:'/assist cancel',mode:'auto'})});
+  },onCancel:()=>api('/api/chat',{text:'/assist cancel',mode:'auto'}),onStatus:id=>api('/api/project-transaction?id='+encodeURIComponent(id)),onWindowsStatus:()=>api('/api/windows-operation')});
 }
 if($('projectsBtn'))$('projectsBtn').onclick=showProjects;
 $('closePanel').onclick=()=>$('panel').close();

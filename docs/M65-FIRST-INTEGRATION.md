@@ -87,3 +87,8 @@ Final closeout: **1289 Python passed / 4 skipped**, **32 focused passed**, **13 
 ## December 7 acceptance update
 
 The historical counts above describe the initial implementation. See [M6.5 desktop acceptance](M65-DESKTOP-ACCEPTANCE.md) for the completed native acceptance, startup repairs, latest validation and remaining hardware checks. Hosted CI remains unverified.
+
+
+## December 8 hosted CI update
+
+The historical unverified-CI statements above are superseded for published M6.5 plus the approved fixture fix: Windows checks passed at `888617c`, [run 47964240010](https://github.com/sugacookie1234/iris-v3-capable-laptop/actions/runs/47964240010). Uncommitted M6.6/M6.7 is covered only by the local checks recorded in VALIDATION.md.

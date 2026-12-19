@@ -115,6 +115,13 @@ class ActionHistory:
         # Other handlers returning {verified: true} cannot promote their own claims.
         if not isinstance(value, dict):
             return 'unverified', {}
+        if name.startswith('windows_productivity_'):
+            from iris.generalist.project_execution import digest
+            components = {'windows_productivity_evidence': True,
+                'mode': value.get('mode'), 'state': value.get('state'),
+                'steps': value.get('steps', [])[:12], 'identity': value.get('identity'),
+                'result_sha256': digest(value)}
+            return 'unverified', components
         if name in {'desktop_volume_read', 'desktop_volume_set'}:
             return ('verified' if value.get('verified') is True and value.get('state') == 'verified'
                     else 'unverified'), {}
@@ -147,6 +154,9 @@ class ActionHistory:
                 verification, components = self._verification(name, result.value)
                 if result.verification == 'verified':
                     verification = 'verified'
+                    if name in {'project_transaction_apply','project_transaction_recover','project_transaction_test'} or name.startswith('windows_productivity_'):
+                        from iris.generalist.project_execution import digest
+                        components = {**components, 'result_sha256':digest(result.value)}
             elif result.status == ResultStatus.FAILED:
                 outcome = 'failed'
                 code = result.failure.code if result.failure else None

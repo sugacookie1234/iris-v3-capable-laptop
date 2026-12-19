@@ -333,6 +333,13 @@ class Handler(BaseHTTPRequestHandler):
                     'obsidian': bool(app.config.obsidian_root or app.config.obsidian_vault),
                     'target': 'HP OMEN 16 · Core 7 240H · 16 GB · RTX 5060 · 1 TB SSD',
                     'provider_verified': False})
+            elif path == '/api/windows-operation':
+                self._json(200, app.windows_operation_status())
+            elif path == '/api/project-transaction':
+                from urllib.parse import parse_qs
+                query=parse_qs(urlsplit(self.path).query)
+                identity=query.get('id',[''])[0]
+                self._json(200, {'reply':app.project_transaction_status(identity)})
             elif path == '/api/approval':
                 self._json(200, {'pending': app.pending_approval()})
             elif path == '/api/capabilities':

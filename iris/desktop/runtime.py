@@ -119,6 +119,9 @@ class DesktopRuntime:
         self._projects = None
         self._selected_project = None
         self._project_assistant = None
+        self._windows_productivity = None
+        self._notepad_pilot = None
+        self._ufo_notepad = None
         self.turn_lock = threading.Lock()
         self.approval_lock = threading.Lock()
         self.pending = None
@@ -143,6 +146,12 @@ class DesktopRuntime:
                 self.autonomy.start()
 
     def close(self):
+        if self._windows_productivity is not None:
+            self._windows_productivity.cancel()
+        if self._notepad_pilot is not None:
+            self._notepad_pilot.disable()
+        if self._ufo_notepad is not None:
+            self._ufo_notepad.disable()
         if self._project_assistant is not None:
             self._project_assistant.cancelled = True
         if self._plan_run is not None:
@@ -497,10 +506,61 @@ class DesktopRuntime:
             return DesktopCommands.answer('I kept your action history.')
         return self.vault_commands.handle(command)
 
+    def _windows_command(self, text, mode):
+        from iris.integrations.windows_productivity import ProductivitySession
+        if self._windows_productivity is None:
+            self._windows_productivity = ProductivitySession(self)
+        return self._windows_productivity.route(text, mode)
+
+    def windows_operation_status(self):
+        if self._windows_productivity is None:
+            return {'reply':'No Windows productivity operation this session.'}
+        return self._windows_productivity.status()
+
+    def _notepad_command(self, text, mode):
+        if text != '/notepad' and not text.startswith('/notepad '):
+            return None
+        if mode != 'auto':
+            reply = 'Notepad pilot requires automatic mode; no content was sent to a provider.'
+        else:
+            from iris.integrations.notepad_pilot import NotepadPilotSession
+            if self._notepad_pilot is None:
+                self._notepad_pilot = NotepadPilotSession(self)
+            try:
+                reply = self._notepad_pilot.command(text)
+            except (ValueError, OSError, RuntimeError):
+                reply = 'Notepad pilot request could not be completed. Check enablement, bounded JSON text, current digest and Windows 10 classic Notepad compatibility. No verified completion is claimed; any prior effects may remain.'
+        return {'reply':reply, 'spoken_reply':reply.split('\n')[0], 'route':'LOCAL',
+                'public_context':False, 'notepad_pilot':True}
+
+    def _ufo_command(self, text, mode):
+        if text != '/ufo' and not text.startswith('/ufo '):
+            return None
+        if mode != 'auto':
+            reply = 'UFO dry-run commands require automatic mode; no content was sent to a provider.'
+        else:
+            from iris.integrations.ufo_notepad import UfoNotepadSession
+            if self._ufo_notepad is None:
+                self._ufo_notepad = UfoNotepadSession(self)
+            try:
+                reply = self._ufo_notepad.command(text)
+            except (ValueError, OSError, RuntimeError):
+                reply = 'UFO simulation request could not be validated. Check session enablement, bounded JSON text and the exact current proposal. No real desktop action was authorized.'
+        return {'reply': reply, 'spoken_reply': reply.split('\n')[0], 'route': 'LOCAL',
+                'public_context': False, 'ufo_simulation': True}
+
     def _assistant_command(self, text):
-        request = text.lower().strip().rstrip('.!?')
-        if request in ('inspect my programming project', 'iris, inspect my programming project', 'inspect my project'):
-            text = '/assist'
+        request = normalize(text)
+        if re.fullmatch(r'(?:inspect|review|check) (?:my|this|the selected) (?:programming )?project(?: and (?:tell me|show me) what(?: is|\'s) wrong)?',request):
+            selected=self._project_assistant
+            if selected is None or selected.root is None:
+                return {'reply':'In Projects, explicitly select the project folder, then choose the exact files to inspect. I will ask before reading them.',
+                        'route':'LOCAL','public_context':False,'project_assistant':True,'open_projects':True}
+            paths=[row['path'] for row in selected.report['sources']] if selected.report else []
+            text='/assist inspect '+' | '.join(paths)
+        elif re.match(r'for (?:this|my|the selected) project[, :]\s*',request):
+            # Explicit project conversation; this can only create a proposal.
+            text='/assist discuss '+text
         if text != '/assist' and not text.startswith('/assist '):
             return None
         from iris.generalist.project_assistant import ProjectAssistant
@@ -513,6 +573,8 @@ class DesktopRuntime:
         try:
             if action == 'select':
                 reply = assistant.select(value.strip().strip('"'))
+            elif action == 'discuss':
+                reply = assistant.discuss(value)
             elif action == 'inspect':
                 paths = [p.strip() for p in value.split('|') if p.strip()]
                 reply = assistant.inspect(paths)
@@ -529,13 +591,54 @@ class DesktopRuntime:
                 from iris.integrations.openjarvis import project_brief
                 reply = project_brief(assistant.report,selected=True,cancelled=lambda:assistant.cancelled)['text']
             elif action == 'patch':
+                assistant.patch = None
+                assistant.execution.proposal = None
                 import json
                 from iris.generalist.continuity import unique_pairs
                 reply = assistant.preview_patch(json.loads(value,object_pairs_hook=unique_pairs))
+            elif action == 'transaction':
+                assistant.transactions.invalidate()
+                import json
+                from iris.generalist.continuity import unique_pairs
+                reply = assistant.transactions.preview(json.loads(value,object_pairs_hook=unique_pairs))
+            elif action == 'apply-transaction':
+                identity,fingerprint = value.split()
+                reply = assistant.transactions.apply(identity,fingerprint)
+                if not reply.startswith('APPLIED to disposable'):assistant.suggested_check=None
+            elif action == 'transaction-status':
+                reply = assistant.transactions.status(value)
+            elif action == 'recovery-preview':
+                reply = assistant.transactions.recovery_preview(value)
+            elif action == 'recover-transaction':
+                identity,fingerprint = value.split()
+                reply = assistant.transactions.recover(identity,fingerprint)
+            elif action == 'test-preview':
+                assistant.transactions.pending_test=None
+                import json
+                from iris.generalist.continuity import unique_pairs
+                identity,config=value.split(maxsplit=1)
+                reply=assistant.transactions.test_preview(identity,json.loads(config,object_pairs_hook=unique_pairs))
+            elif action == 'run-test':
+                identity,fingerprint=value.split()
+                reply=assistant.transactions.test(identity,fingerprint)
+            elif action == 'test-status':
+                identity,run=value.split()
+                reply=assistant.transactions.test_status(identity,run)
+            elif action == 'prepare-execution':
+                assistant.execution.proposal = None
+                import json
+                from iris.generalist.continuity import unique_pairs
+                reply = assistant.execution.preview(json.loads(value,object_pairs_hook=unique_pairs))
+            elif action == 'execute':
+                identifier,digest = value.split()
+                reply = assistant.execution.execute(identifier,digest)
+            elif action == 'execution-status':
+                reply = 'Execution state: '+assistant.execution.state+'. No automatic resume or retry.'
             elif action == 'approve-patch':
                 identifier,digest = value.split()
                 reply = assistant.approve_patch(identifier,digest)
             elif action == 'clear':
+                assistant.transactions.invalidate()
                 assistant.cancelled=True
                 self._project_assistant=None
                 reply='Project deselected. No selection, pending patch or approval is retained.'
@@ -544,11 +647,20 @@ class DesktopRuntime:
                     'Then /assist inspect README.md | docs/VALIDATION.md (or name your own exact files). '
                     'Use /assist checkpoint to approve a private historical summary, /assist checkpoints to list, '
                     '/assist recall <id> after restart, /assist brief openjarvis for the optional offline component, '
-                    'or /assist clear to deselect. No provider calls or source edits. The Projects button provides these controls.')
-        except (ValueError,OSError,RuntimeError):
-            reply='Project request could not be validated or completed. Check the selected directory, exact relative files, source hashes and current checkpoint ID. No edit, test run or push was authorized.'
+                    'Use /assist transaction <change-array JSON> for coordinated changes, then its exact apply command; tests require /assist test-preview <transaction> <config JSON> and separate approval. Use /assist transaction-status and recovery-preview after interruption. Use /assist patch <JSON>, /assist prepare-execution <fixed-test JSON>, then the exact /assist execute command for an approved disposable copy. Use /assist execution-status. Or /assist clear to deselect. No provider calls or original-source edits. The Projects button provides these controls.')
+        except (ValueError,OSError,RuntimeError,TypeError,RecursionError):
+            assistant.transactions.invalidate()
+            assistant.suggested_check=None
+            reply='Project request could not be validated or completed. Check the selected directory, exact relative files, source hashes and current checkpoint ID. No completion is assumed. If execution started, partial disposable output may remain; inspect its receipt before any new operation.'
         return {'reply':reply,'spoken_reply':reply.split('\n')[0], 'route':'LOCAL','public_context':False,
-                'project_assistant':True}
+                'project_assistant':True,'project_next':assistant.next_actions()}
+
+    def project_transaction_status(self, identity):
+        # Paired read-only UI route: never selects a source, approves or resumes work.
+        from iris.generalist.project_assistant import ProjectAssistant
+        assistant=self._project_assistant or ProjectAssistant(self)
+        try:return assistant.transactions.status(identity)
+        except (ValueError,OSError,RuntimeError):return 'Transaction pending, unavailable or unverified. No completion is assumed.'
 
     def _project_store(self):
         if self._projects is None:
@@ -726,7 +838,7 @@ class DesktopRuntime:
     def _remember_conversation(self, text, answer, *, response_source='model_conversation'):
         from iris.memory.working import Source, Privacy, Export
         response_origin = (Source.GUIDANCE if response_source in ('host_verification_boundary', 'host_clarification')
-                           else Source.MODEL)
+                           else Source.HOST if response_source == 'host_public_explanation' else Source.MODEL)
         try:
             for content, source in ((text, Source.OWNER), (answer, response_origin)):
                 self.working_context.remember(content, source=source,
@@ -793,6 +905,25 @@ class DesktopRuntime:
             message = ('Cancellation requested. Completed reads are not undone.' if changed
                        else 'No active matching plan was cancelled.')
             return {'reply':message,'spoken_reply':message,'route':'LOCAL','public_context':False}
+        if text.lower().strip().rstrip('.!?') in ('/windows cancel', 'cancel the current operation'):
+            if self._windows_productivity is not None:
+                self._windows_productivity.cancel()
+            if self._notepad_pilot is not None:
+                self._notepad_pilot.disable()
+            if self._project_assistant is not None:
+                self._project_assistant.cancelled = True
+            return {'reply':'Cancellation requested. Completed files/windows may remain; no automatic retry.',
+                    'route':'LOCAL', 'public_context':False}
+        if text.strip() in ('/notepad cancel', '/notepad disable'):
+            if self._notepad_pilot is not None:
+                self._notepad_pilot.disable()
+            return {'reply':'Notepad pilot cancelled and disabled. Completed files/windows may remain.',
+                    'route':'LOCAL', 'public_context':False}
+        if text.strip() == '/ufo cancel':
+            if self._ufo_notepad is not None:
+                self._ufo_notepad.disable()
+            return {'reply': 'UFO simulation cancelled and disabled. No real desktop action is available.',
+                    'route': 'LOCAL', 'public_context': False}
         if text.strip() == '/assist cancel' and mode == 'auto':
             if self._project_assistant is not None:
                 self._project_assistant.cancelled = True
@@ -805,6 +936,15 @@ class DesktopRuntime:
         capture_history = () if self._context_enabled() else tuple(self.history[-8:])
         try:
             text = text.strip()
+            windows_answer = self._windows_command(text, mode)
+            if windows_answer is not None:
+                return windows_answer
+            notepad_answer = self._notepad_command(text, mode)
+            if notepad_answer is not None:
+                return notepad_answer
+            ufo_answer = self._ufo_command(text, mode)
+            if ufo_answer is not None:
+                return ufo_answer
             assistant_answer = self._assistant_command(text) if mode == 'auto' else None
             if assistant_answer is not None:
                 return assistant_answer
@@ -838,9 +978,9 @@ class DesktopRuntime:
             private_local_answer = local_answer is not None and not local_answer.get('public_context', False)
             if local_answer is not None:
                 self._publish_visual(local_answer)
-                if enabled and local_answer.get('conversation_context'):
+                if enabled and (local_answer.get('conversation_context') or local_answer.get('public_context')):
                     self._remember_conversation(text, local_answer['reply'],
-                        response_source=local_answer.get('response_source', 'model_conversation'))
+                        response_source=local_answer.get('response_source', 'host_public_explanation' if local_answer.get('public_context') else 'model_conversation'))
                 # Receipts and local configuration must not ride along in a later
                 # model prompt. The UI still displays the complete local answer.
                 if not private_local_answer:

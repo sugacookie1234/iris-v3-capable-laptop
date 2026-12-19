@@ -45,3 +45,8 @@ No private owner data belongs in the review bundle. Local evidence retains faile
 ## User-required hardware acceptance
 
 Start IRIS normally and test microphone capture, double-clap wake, spoken approve/cancel and speaker playback with a disposable request. Confirm cancellation stops the intended operation. These require the owner's physical microphone/speaker and have not been verified. Real-model reasoning and actual patch application/test execution remain outside this milestone.
+
+
+## December 8 hosted CI update
+
+The historical unverified-CI statements above are superseded for published M6.5 plus the approved fixture fix: Windows checks passed at `888617c`, [run 47964240010](https://github.com/sugacookie1234/iris-v3-capable-laptop/actions/runs/47964240010). Uncommitted M6.6/M6.7 is covered only by the local checks recorded in VALIDATION.md.

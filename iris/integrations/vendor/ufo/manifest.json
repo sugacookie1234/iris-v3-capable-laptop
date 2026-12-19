@@ -1,0 +1,6 @@
+{
+  "upstream": "https://github.com/microsoft/UFO",
+  "revision": "eae3c0a8d168c47cb10df0652e293e092eda1078",
+  "path": "ufo/automator/basic.py",
+  "sha256": "a6e88684ccc4f51636f9f9da3f2776b2b3a2e84d877c6017eb7cc194286cde4b"
+}

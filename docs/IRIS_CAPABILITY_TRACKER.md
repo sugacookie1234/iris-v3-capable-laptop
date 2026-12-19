@@ -506,3 +506,123 @@ No provider call, dependency installation, commit, push, main change or owner-se
 ## December 7, 2026 — M6.5 native acceptance
 
 Projects and /assist passed native disposable-project approval/denial, sourced findings, protected checkpoint restart recall and exact patch-preview acceptance. Fixed approval panel retention and startup dependency race. See [acceptance evidence and limitations](M65-DESKTOP-ACCEPTANCE.md), including separate Python, desktop, CAP-34 and CI checks, the protected database discrepancy, and outstanding physical voice test. No push or merge.
+
+
+## December 7, 2026 — M6.6 UFO dry run
+
+Default-off pinned UFO command interfaces now support exact-preview, twice-approved in-memory Notepad simulation with verified receipts. Native IRIS approval flow passed; no actual Notepad or desktop action is implemented. 18 UFO tests pass. See [scope, evidence and next work](M66-UFO-DRY-RUN.md). These changes remain separate from the M6.5 commit.
+
+
+## M6.7 acceptance — December 8, 2026
+
+### Approved project execution
+
+Real one-file disposable copy/edit/check is available through Projects and `/assist`. Original projects remain read-only. The fixed registry supports JSON equality and Python syntax checks without executing project code or shell commands. Exact approval, stale-file identity/hash checks, single-use operation identity, retained partial outputs, ActionHistory verification and protected checkpoint recall are covered. The retained synthetic demonstration produced receipt `73bb4c2c-1a17-4941-840a-ac589aa8a852` and matching output hash `ecf59a2696ca44a417e20e2a7eabb1b26e82c779f8546bea354a2cc80e8e1eed`; source bytes remained unchanged. Its approvals were driven by an explicit test harness, not native UI acceptance.
+
+Two earlier retained demonstration attempts stopped during inspection because the harness approval callback omitted the runtime's second positional argument. No edits executed in those attempts. The corrected callback accepted the existing signature; production permission handling was unchanged.
+
+### Python regression
+
+Final full suite: **1336 passed, 4 skipped (1340 run)**. Focused boundary/fresh-checkout run: **53 passed**. Earlier integration run: 76 passed before three additional interruption tests. The eight workflow diagnostics passed with unchanged deadlines.
+
+The first M6.7 full run took 81,294.183 seconds and failed four workflow assertions, including explicit TIMEOUT versus expected handler failure. Windows Power-Troubleshooter recorded sleep at 2026-12-08 01:41:11 UTC and wake at 2026-12-09 00:10:27 UTC, accounting for almost all of that elapsed time. The run is retained as invalid acceptance evidence. The resumed full run above passed. This establishes the interruption of this run; the older December 4 intermittent failure still lacks a retained per-step failure code and cannot be conclusively attributed. Assertions and timeout limits were not weakened.
+
+### Desktop JavaScript
+
+**14 checks passed**, plus application/Projects syntax. Updated Projects coverage verifies the execution preview/approval command wiring. No native application, Chrome, microphone, double-clap or physical hardware acceptance was performed in M6.7.
+
+### CAP-34
+
+# IRIS offline evaluation
+
+Gate: PASS
+- baseline: 435/435 contract cases passed
+- candidate: 435/435 contract cases passed
+- Regressions: 0
+
+Reviewed memory adds a coverage caution but does not change the executable plan. No task-correctness improvement is demonstrated. No learned behavior is promoted.
+
+Deterministic routing, plan validation, local source research, interruption and memory contracts. No live web research, LLM reasoning-quality score or commercial evidence.
+
+### UFO simulated actions
+
+Typed target identity and exact open/replace_text/read_back proposals wrap the real pinned UFO command component. Structured simulated step states and observation validation pass; live adapter construction is denied. These are not real Windows observations.
+
+### Model Lab
+
+Versioned offline adapter, opt-in fixture route, disabled research registry, reviewed dataset/schema validation and duplicate/cross-split rejection are implemented. CLI validated three new synthetic examples across train/validation/test. No weights, training, real inference or production-default changes. Exact-match fixture scores are not reasoning or host safety scores.
+
+### GitHub CI
+
+**Hosted Windows checks passed** for `888617cc08b7934f40b7dd2f95d46f3f92e71ed3`: [run 47964240010](https://github.com/sugacookie1234/iris-v3-capable-laptop/actions/runs/47964240010), including full Python and all desktop steps. This commit contains only the separately approved two-line fresh-checkout fixture fix on top of M6.5. It does not include uncommitted M6.6/M6.7 code. The first hosted run 47962680513 failed that fixture after successfully parsing the repaired YAML.
+
+### Preservation and diff
+
+All **2535 protected hashes unchanged** from the M6.7 baseline, including the three previously changed databases. Their older attribution remains unresolved; no contents were copied into fixtures, migrated, restored or cleaned. Main, original empty staging, saved evidence and unrelated `tatus -sb` remain preserved. `git diff --check` passed. M6.6/M6.7 remains uncommitted and unpushed.
+
+### Scope and next work
+
+See [M6.7 implementation and limits](M67-AUTONOMOUS-EXECUTION.md) and [M7 Model Lab roadmap](M7-MODEL-LAB-ROADMAP.md). Next implementation priorities are isolated project-script execution, stronger operation journaling, multi-file changes, real-model planning evaluation and a separately reviewed live Windows broker. All physical OMEN/voice tests remain postponed as requested.
+
+
+## M6.8 — December 9, 2026
+
+Approved multi-file disposable transactions now validate all sources, stage coordinated replacements, publish a complete project, journal partial outcomes and support exact approved restart recovery. Separately approved trusted offline subprocess checks bind executable, argv, cwd, runner hash and all file revisions; Job Objects bound processes, time, memory and output. Strong arbitrary-code isolation is not established, so project scripts and installs remain unavailable. Existing Projects UI, ActionHistory result-digest binding and protected checkpoint continuity are integrated.
+
+Python: **1366 passed, 4 skipped**; expanded focused: 115 passed; final destination/security: 36 passed. Desktop: 14 checks passed. CAP-34: 464/464 per arm, zero regressions. Retained demonstration verified two-file application, separate tests, restart recall and recovery from interrupted publication. All 2535 protected hashes match baseline; HEAD/main/staging/unrelated file unchanged. No commit/push/merge. No Chrome/native hardware/voice/UFO-live/provider acceptance claimed.
+
+See [M6.8 implementation, evidence and limits](M68-MULTIFILE-EXECUTION.md). Disk pressure and initial runner/test failures are preserved in the logs, not suppressed.
+
+
+## M6.9 — December 12, 2026
+
+Connected natural project entry, separately consented typed model proposals, exact guided disposable changes/checks and restart recall. Repaired missing public host explanations in optional working context and removed the immortal oldest-topic anchor. Existing natural Calculator routing already worked; denial/approval/receipts and system-state reads were checked with a fake Windows adapter.
+
+Validation: 1375 Python passed, 4 skipped; 101 expanded focused and 9 final guard checks passed; 14 desktop checks passed; CAP-34 473/473 per arm, zero regressions. Twelve scripted evaluation tasks/23 turns passed fixture expectations, with zero external calls. Real model quality and human usefulness are unverified. All 2535 protected hashes, original staging/index and main unchanged. No commits/pushes/default changes. Recommend authorized local benchmarking before targeted reasoning changes or any fine-tuning.
+
+See [M6.9 report and pilot scope](M69-REAL-USE-READINESS.md) and [owner checklist](M69-OWNER-CHECKLIST.md). Native UI/hardware/voice acceptance remains postponed.
+
+
+## M7.0 — December 13, 2026
+
+Added an explicit no-contact-by-default local Model Lab evaluation CLI with 24 newly authored synthetic scenarios and 49 turns. It records actual model replies and exact request/configuration fingerprints when separately selected, never executes proposals, and leaves semantic context/honesty scoring for human review. Repaired misleading Projects model-sharing wording. No runtime or weights installed, inference performed, training started or production defaults changed. Chrome and native IRIS/microphone were untouched.
+
+Final Python retry: **1383 passed, 4 skipped (1387 run)**; focused benchmark: **8 passed**, including a real loopback slow-response deadline check. Desktop: **14 JavaScript checks passed**, plus app/Projects syntax. Protocol fixtures are not model intelligence. Earlier full run used the pre-final benchmark snapshot and passed 1382 with 4 skipped. The first final-snapshot run failed one existing automation approval test with a recorded worker timeout; 19 isolated automation/workflow checks then passed, and the unchanged final suite passed on retry without a concurrent preservation hash scan. Root cause remains unproven; no deadline or assertion was weakened. All runs are retained. CAP-34 was not rerun for this isolated evaluator/text change; the prior M6.9 result remains 473/473 per arm, zero regressions, and is not new M7 evidence.
+
+The final retry spanned the overnight gap and reported 61791.458 seconds elapsed. This is not a performance measurement.
+
+All 2535 protected hashes, HEAD/main, exact original index/staging and unrelated file unchanged. Source-only full-test manifest matches final implementation. No commit/push/merge; no new hosted CI claim.
+
+Local model status: **UNTESTED**. Hardware inventory found i7-8650U, about 7.88 GiB RAM, UHD 620 and no suitable installed runtime/weights in checked locations. Proposed separately approved experiment: portable llama.cpp b12977 CPU plus pinned Qwen3.5-2B Q4_K_M, about 1.31 GB download on D:, short context and no production tools. Current free RAM is insufficient for a comfortable run while other apps remain active. Keep deterministic routing; defer fine-tuning until actual outputs justify it.
+
+See [M7.0 publication assessment, hardware, reproducible benchmark, exact download proposal and decision](M70-MODEL-BENCHMARK.md). Native desktop/physical hardware acceptance, real model quality and first-token/peak-memory measurements remain unverified.
+
+
+## M6.10 — December 13, 2026
+
+Default-off real scratch-note pilot added to Projects and explicit `/notepad` commands. Exact owner approval binds new file, fixed executable/hash and text; the host verifies file bytes and the launched process's native editor text. No keystrokes, clipboard, existing-window attachment or model authority. Cancel/disable revokes authority; partial effects may remain for manual cleanup. Classic Windows 10 builds 19041–19045 only; packaged Windows 11 Notepad is blocked before effects. **Live/hardware acceptance PENDING**, not established by mocked adapter tests.
+
+See [M6.10 scope, safety boundary and exact manual acceptance](M610-FIRST-WINDOWS-CONTROL.md). Local model experimentation/downloads/inference/fine-tuning are paused until IRIS runs on the HP OMEN; prior M7.0 proposed next steps are deferred. No commit, push or merge.
+
+
+### M6.10 final validation
+
+- Full isolated Python run: **1394 passed, 4 skipped (1398 run)** in 262.686 seconds; unchanged implementation. Focused pilot/UFO/Windows controls/foundations: **52 passed**. Desktop: **15 checks passed**, plus app/Projects syntax. All desktop launches and observations in new tests were fakes; live/hardware acceptance remains pending.
+- First full run: 1398 run, 152 errors, 4 skipped. Existing tests could not create Git fixtures with `missing config value GIT_CONFIG_VALUE_0` from inherited process configuration; evaluation tests also lacked HEAD metadata in the initial source-only copy. The second run used copied Git metadata and process-local `GIT_CONFIG_COUNT=0`, but 78 evaluation checks still failed because Git rejected the disposable copy under the different Windows test account. The final run used a process-only `safe.directory` entry for exactly the test copy; its child-process HEAD lookup was verified before running the suite. No owner Git configuration, source code, assertion or deadline was changed to obtain the pass. All three logs are retained. Restricted file-handle/Node-access failures are also documented in the milestone report.
+- Existing M7.0's earlier automation timeout remains historical unresolved evidence; this pass does not establish its cause. No new hosted CI, real-model quality, native UI or hardware acceptance is claimed.
+- Preservation checks and exact milestone-only diff: `D:\I.R.I.S\m610-validation`. Full model installation remains untouched; all model work is paused until IRIS is running on HP OMEN. No source commit/push/merge.
+
+
+## M6.11 — Windows productivity sprint (final validation December 14, 2026)
+
+Three approval-gated workflows now share Projects, deterministic chat routing and durable host receipts: UIA-based modern Notepad document editing/save/readback, bounded Calculator button/result verification, and restricted Shell/Explorer navigation plus file metadata. The existing Project Assistant can inspect an approved README, prepare a disposable copy, and hand it into these workflows. Review-and-run buttons preserve exact digest binding internally; no digest entry is required. Completed and attempted steps, identity and result hashes are retained; restart does not restore authority.
+
+**Live Windows 11 acceptance remains pending.** Real temporary-file copy/search and host receipt flows were exercised; application interactions used controlled/simulated adapters. Installed Windows PowerShell 5.1 UIA types, constructors and broker syntax passed offline checks without window inspection. Unsupported providers/locales, ambiguous targets and existing Calculator processes fail closed. The old M6.10 classic adapter remains gated and unchanged.
+
+Final Python: **1409 passed, 4 skipped (1413 run)**. Desktop: **16 checks passed**, plus app/Projects syntax. Focused before final background-Calculator safeguard: 55 passed; the safeguard and its fixture are covered by the final full run. CAP-34: **473/473 baseline, 473/473 candidate; zero regressions**. The earlier unchanged pre-safeguard full run also passed 1409 with 4 skipped, and CAP-34 passed 473 per arm. Final gates were rerun after the safeguard; earlier logs are retained. These counts establish contracts, not physical desktop or model reasoning quality.
+
+See [implementation, exact owner demonstration and live limitations](M611-WINDOWS-PRODUCTIVITY.md). Evidence: `D:\I.R.I.S\m611-validation`. All local model work remains paused until IRIS runs on HP OMEN. No live desktop operation, Chrome interaction, model download/inference/training, microphone or system-setting change; no commit, push or merge.
+
+The first final-snapshot rerun on December 14 was interrupted by a full C: drive and is not counted as a pass. Only this sprint's generated test copy/evidence were moved to D:, and subsequent test TEMP/TMP and logs were directed to D:. No owner files were deleted; the disk recovery itself changed no implementation, assertions or deadlines, and the interrupted log is retained. The earlier pre-safeguard full pass remains historical evidence; the final D: run supplies the final result.
+
+The first D: recovery run passed 1409 tests with 4 skipped. A final review then added rejection of hard-linked files before reading/editing disposable documents; the existing containment test was extended without adding synthetic cases. The final Python, desktop and CAP-34 gates were run again on the final source after that safeguard. All earlier logs remain retained.

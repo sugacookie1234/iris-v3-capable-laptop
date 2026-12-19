@@ -119,6 +119,18 @@ class IRISBrain:
             raise ValueError('A planning response cannot call tools.')
         return parse_proposal(response.text,turn)
 
+    def propose_project(self, text, *, turn, sources, target):
+        """Proposal-only FAST call. Caller owns exact export consent and validation."""
+        from iris.generalist.project_assistant import PROJECT_PROPOSAL_PROMPT
+        from iris.generalist.continuity import unique_pairs
+        response=self._llm_registry.generate(target=target,
+            messages=[LLMMessage(MessageRole.SYSTEM,PROJECT_PROPOSAL_PROMPT),
+                LLMMessage(MessageRole.USER,json.dumps({'turn':turn,'request':text,'sources':sources}))],
+            options=self._options_for(ReasoningLevel.FAST))
+        if response.tool_calls or len(response.text)>60000:
+            raise ValueError('Only a bounded project proposal is allowed.')
+        return json.loads(response.text,object_pairs_hook=unique_pairs)
+
     def interpret(self, text, *, turn, context, working_context=None):
         """One FAST adapter attempt; no tools, memory retrieval, fallback or retry.
 

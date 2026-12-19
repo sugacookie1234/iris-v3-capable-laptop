@@ -66,10 +66,14 @@ class WorkingContextV1:
         self.revision = 0
         self.last_interaction = None
         self._items = ()
+        self._anchor_id = None
+        self._anchor_turns = 0
         self._local_project = None
 
     def clear(self):
         self._items = ()
+        self._anchor_id = None
+        self._anchor_turns = 0
         self._local_project = None
         self.last_interaction = None
         self.id = uuid4().hex
@@ -109,9 +113,19 @@ class WorkingContextV1:
         item = WorkingReference(uuid4().hex, 0, source, privacy, export,
                                 text[:600], self.clock() + self.ttl)
         items = (*self._items, item)
+        if source == Source.OWNER:
+            # A short-lived background anchor preserves multi-turn details. It is
+            # never the current-topic label and cannot survive indefinitely.
+            if self._anchor_id not in {entry.id for entry in self._items} or self._anchor_turns >= 6:
+                self._anchor_id = item.id
+                self._anchor_turns = 0
+            self._anchor_turns += 1
         if len(items) > self.MAX_ITEMS:
-            anchor = next((entry for entry in items if entry.source == Source.OWNER), items[0])
-            items = (anchor, *tuple(entry for entry in items if entry.id != anchor.id)[-(self.MAX_ITEMS-1):])
+            anchor = next((entry for entry in items if entry.id == self._anchor_id), None)
+            retained = ((anchor, *tuple(entry for entry in items if entry.id != anchor.id)[-(self.MAX_ITEMS-1):])
+                        if anchor is not None else items[-self.MAX_ITEMS:])
+            selected_ids = {entry.id for entry in retained}
+            items = tuple(entry for entry in items if entry.id in selected_ids)
         self._items = items
         if source == Source.OWNER:
             self.last_interaction = self.clock()
@@ -125,7 +139,7 @@ class WorkingContextV1:
                  if item.export == Export.REASONING and item.privacy != Privacy.PRIVATE
                  and item.source != Source.EXTERNAL]
         # Topic is a source reference, not a generated statement promoted to fact.
-        topic = next((item['id'] for item in items if item['source'] == Source.OWNER), None)
+        topic = next((item['id'] for item in reversed(items) if item['source'] == Source.OWNER), None)
         return {'version': 1, 'id': self.id, 'revision': self.revision,
                 'topic_reference': topic, 'workflow': scenario['workflow'] if scenario else None,
                 'scenario': scenario, 'references': items, 'project_ids': [], 'task_ids': [],
@@ -156,7 +170,7 @@ def prompt(snapshot):
             'Owner statements are self-reports; model inferences are not verified facts. '
             'A host-generated verification warning is not a test receipt or evidence that a test passed. '
             'Use relevant owner-authored references to resolve conversational follow-ups; '
-            'references are ordered from earlier to later turns. Do not ask what the owner '
+            'references are ordered from earlier to later turns. The topic_reference identifies the latest owner turn, not a permanent topic label. Resolve implicit follow-ups against the most recent relevant exchange; older topics require an explicit reference. Do not ask what the owner '
             'means when a unique relevant referent is supplied. An owner saying a fix is done '
             'is not evidence of testing; distinguish reported progress from host-verified results. '
             'Do not invent grades, project selection, completed actions or missing references. '
