@@ -8,7 +8,7 @@ under "Claude" below; everything else in the repository is attributed to Codex.
 
 ## Codex (October 22 – December 14, 2026)
 
-- Everything up to and including commit `997b96c`, tagged **`codex-final`**: all 101 commits
+- Everything up to and including commit `997b96c`, tagged **`codex-final`**: all 100 commits
   from `3c9388a` (first commit) through `997b96c`.
 - `997b96c` contains Codex's M6.6–M7.0 work that had been left uncommitted. Claude only
   committed it on December 19, 2026, after a secret scan; it changed none of the content. Its
