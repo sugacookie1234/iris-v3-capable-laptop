@@ -435,8 +435,8 @@ class IRISBrain:
         if changes_records and step > 1:
             return ToolResult(ResultStatus.FAILED, failure=ToolFailure(
                 FailureCode.AUTHORITY_DENIED,
-                "Changes are not made after IRIS has read tool results in the same request. "
-                "Ask again to confirm the change.",
+                f"{call.name} was not run: changes are not made after IRIS has read tool results "
+                "in the same request. Ask again to confirm the change.",
             ))
         arguments = call.arguments
         if call.name == "tasks_create" and isinstance(arguments, dict):

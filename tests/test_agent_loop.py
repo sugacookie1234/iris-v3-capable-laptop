@@ -99,6 +99,7 @@ class AgentLoopTests(unittest.TestCase):
         result = brain.respond("show my tasks and add a task to call the bank")
         blocked = result.tool_results[1]
         self.assertEqual(blocked.failure.code, FailureCode.AUTHORITY_DENIED)
+        self.assertTrue(blocked.failure.message.startswith("tasks_create was not run"))
         self.assertIs(result.tool_result, blocked)
         self.assertEqual(self.approvals, [])
         self.assertEqual(self.task_titles(), [])

@@ -639,3 +639,16 @@ Live/manual test + device/provider: none; no provider contacted
 Privacy/cost/permission impact: up to 5 tool steps / 8 calls per message; record-changing tools only in step 1 and always owner-approved (standing permission no longer covers conversational changes); free default model unchanged, no paid service enabled
 Unresolved limitations: real-model planning quality unmeasured; tool choice still keyword-gated
 Next action: owner-approved live check with the free model; then model-chosen tool routing. See [PHASE1-AGENT-LOOP.md](PHASE1-AGENT-LOOP.md)
+
+### 2026-12-19 Phase 1 tool loop live check (Claude)
+
+Date: 2026-12-19
+Capability IDs: CAP-02, CAP-32
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Record live check of the tool loop`)
+Status before -> after: unchanged; one owner-approved live run, not LIVE-VERIFIED (no OMEN, no voice)
+Code paths changed: `iris/brain/engine.py` (blocked-change message names the tool), `scripts/live_loop_check.py` (new)
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1422 run, OK (4 skipped)
+Live/manual test + device/provider: Dell dev laptop; OpenRouter `nvidia/nemotron-3.5-lightning:free`; 6 synthetic scenarios, all behaved as designed (chained reads, approved first-step change, injection refused, change after a read blocked); one transient HTTP 502 retried
+Privacy/cost/permission impact: synthetic temporary data only; free model; no real records touched
+Unresolved limitations: single run, small sample; planning reliability across phrasings unmeasured
+Next action: model-chosen tool routing. See [PHASE1-AGENT-LOOP.md](PHASE1-AGENT-LOOP.md)
