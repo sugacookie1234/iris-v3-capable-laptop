@@ -652,3 +652,16 @@ Live/manual test + device/provider: Dell dev laptop; OpenRouter `nvidia/nemotron
 Privacy/cost/permission impact: synthetic temporary data only; free model; no real records touched
 Unresolved limitations: single run, small sample; planning reliability across phrasings unmeasured
 Next action: model-chosen tool routing. See [PHASE1-AGENT-LOOP.md](PHASE1-AGENT-LOOP.md)
+
+### 2026-12-19 Model-chosen routing, test usage isolation, Claude Code MCP brain (Claude)
+
+Date: 2026-12-19
+Capability IDs: CAP-02, CAP-05, CAP-09, CAP-29, CAP-31
+PR / commit: branch `phase1/agent-loop`, commits `35a6ff2`, `1b47801`, `3940f0c`
+Status before -> after: unchanged (automated tests plus a small live run; not LIVE-VERIFIED)
+Code paths changed: `iris/brain/engine.py` (`declines_tools`, `reads_only`, open read-only tools), `iris/obsidian.py` (search description), `iris/mcp_server.py` (new), `.mcp.json` (new), `tests/usage_isolation.py` (new)
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1431 run, OK (4 skipped)
+Live/manual test + device/provider: Dell dev laptop; OpenRouter free model; indirect "what's on my plate" 2/2, small talk without tools 5/5, declined tools 2/2, vague supplier lookup 0/5. MCP server not yet exercised from a live Claude Code session
+Privacy/cost/permission impact: tests no longer consume the owner's provider budget (12 of 13 entries per run removed); MCP mode relies on Claude Code's per-call prompt for approval and has no "no change after read" block; no paid service enabled
+Unresolved limitations: free model skips vague note lookups; one usage entry per full test run remains; MCP has no voice/HUD
+Next action: owner tries IRIS tools in a new Claude Code session; then meaning-based memory search. See [PHASE1-AGENT-LOOP.md](PHASE1-AGENT-LOOP.md) and [CLAUDE-CODE-BRAIN.md](CLAUDE-CODE-BRAIN.md)
