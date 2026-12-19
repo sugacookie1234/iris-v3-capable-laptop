@@ -135,6 +135,26 @@ class AgentLoopTests(unittest.TestCase):
         self.assertFalse(provider.requests[-1].tools)
         self.assertIn(f"stopped after {MAX_TOOL_STEPS} tool steps", result.text)
 
+    def test_indirect_request_gets_read_only_tools(self):
+        brain, provider = self.brain([calls(("tasks_list", {})), answer("Two things.")])
+        result = brain.respond("what's on my plate this week?")
+        offered = {tool.name for tool in provider.requests[0].tools}
+        self.assertIn("tasks_list", offered)
+        self.assertFalse(offered & {"tasks_create", "tasks_complete", "tasks_delete"})
+        self.assertEqual(result.tool_result.status, ResultStatus.SUCCESS)
+
+    def test_change_tools_need_an_explicit_request(self):
+        brain, provider = self.brain([calls(("tasks_create", {"title": "x"})), answer("Done.")])
+        result = brain.respond("what's on my plate this week?")
+        self.assertEqual(result.tool_result.failure.code, FailureCode.UNKNOWN_TOOL)
+        self.assertEqual(self.approvals, [])
+        self.assertEqual(self.task_titles(), [])
+
+    def test_declined_tool_use_offers_nothing(self):
+        brain, provider = self.brain([answer("Okay.")])
+        brain.respond("don't look anything up, just say hi")
+        self.assertFalse(provider.requests[0].tools)
+
     def test_too_many_calls_at_once_runs_nothing(self):
         many = calls(*[("tasks_list", {"query": f"q{i}"}) for i in range(MAX_TOOL_CALLS + 1)])
         brain, _ = self.brain([many, answer("Too much at once.")])

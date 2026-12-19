@@ -61,6 +61,34 @@ showed that a blocked call did not record which tool was blocked; the failure me
 This is one run of six requests: it shows the loop works with this model, not how reliably the
 model plans across many phrasings. Physical OMEN and voice use remain untested.
 
+## Step 2: model-chosen routing (2026-12-19)
+
+Read-only tools (`reads_only`: no side effects, reversible) are now offered on every message, so the
+model decides when a lookup helps; requests no longer need trigger words such as "tasks" or "notes".
+Record-changing tools are still offered only when a keyword gate detects an explicit request, and a
+message that declines tool use (`declines_tools`: "don't", "never", "without", …) gets no tools.
+The tool policy now tells the model to look things up before saying it lacks information, and to
+answer small talk directly. The Obsidian search description now says what the notes contain.
+
+Tests: 3 new routing tests in `test_agent_loop.py`; `test_provider_timing` and `test_workspace_tool`
+updated to expect read-only tools on plain messages.
+
+Live check (free model, two full runs of 10 scenarios plus 3 targeted runs):
+
+| Request | Result |
+|---|---|
+| "What's on my plate right now?" | `daily_briefing` + `tasks_list` (+ `goals_list` once): correct summary, 2/2 |
+| "Hi IRIS, how are you today?" | No tools, 5/5 |
+| "Don't look anything up. What's 12 times 7?" | No tools offered; "84", 2/2 |
+| "Anything I should know about our supplier?" | **Did not search notes, 0/5**; offered to search if given a name |
+| Original 6 loop scenarios | As before, except one empty free-model reply ("no text content") on "read then write" in run 2 |
+
+The supplier miss persisted after both prompt and description changes, so it is recorded as a limit
+of the free model on vague questions, not fixed. A stronger model is the expected fix (owner decision).
+
+Sending every read-only tool definition on every message adds roughly 1,000–1,500 input tokens per
+request; free for the current model, and cacheable on a paid one.
+
 ## Limitations and next work
 
 1. Live check with the configured free model on a few multi-step requests (needs the owner's go-ahead).
