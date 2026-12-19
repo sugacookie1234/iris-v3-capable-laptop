@@ -36,6 +36,27 @@ class ObsidianTests(unittest.TestCase):
         self.assertTrue(note["truncated"])
         self.assertEqual(note["content_kind"], "untrusted_user_note")
 
+    def test_search_skips_obsidian_excluded_files_and_git_checkouts(self):
+        self.write("IRIS/Notes/plan.md", "Synthetic plan mentions widget.")
+        self.write("Scratch.md", "Synthetic scratch mentions widget.")
+        self.write("validation-copy/docs/README.md", "Code docs mention widget.")
+        self.write("Archive/Old Stuff/old.md", "Archived widget idea.")
+        self.write("Drafts/draft-1.md", "Draft widget idea.")
+        self.write("repo/docs/guide.md", "Repository widget guide.")
+        (self.root / "repo" / ".git").mkdir()
+        self.write(".obsidian/app.json", '{"userIgnoreFilters": ["validation-copy/", "archive/old stuff", '
+                                         '"/^Drafts/.*-\\\\d\\\\.md$/", "/[unclosed/", 7]}')
+        paths = [note["path"] for note in search_notes(str(self.root), "widget")["results"]]
+        self.assertEqual(paths, ["IRIS/Notes/plan.md", "Scratch.md"])
+
+    def test_malformed_obsidian_settings_exclude_nothing(self):
+        self.write("note.md", "Synthetic widget note.")
+        for settings in ("not json", "[]", '{"userIgnoreFilters": "note.md"}'):
+            with self.subTest(settings=settings):
+                self.write(".obsidian/app.json", settings)
+                paths = [note["path"] for note in search_notes(str(self.root), "widget")["results"]]
+                self.assertEqual(paths, ["note.md"])
+
     def test_search_and_read_validation(self):
         for query in ("", "  ", "x" * (MAX_SEARCH_QUERY + 1)):
             with self.subTest(query=query[:10]), self.assertRaises(ValueError):

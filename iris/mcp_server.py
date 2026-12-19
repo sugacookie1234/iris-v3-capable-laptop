@@ -144,6 +144,10 @@ def handle(message: dict[str, Any], tools_factory) -> dict[str, Any] | None:
 def main() -> int:
     from iris.local_temp import keep_temp_local
     keep_temp_local()
+    # MCP stdio is UTF-8 with "\n" line ends; Windows pipes otherwise default to the
+    # ANSI code page (cp1252), which turns quotes and dashes into U+FFFD for the client.
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     # stdout carries only protocol messages; anything else printed goes to stderr.
     protocol_out = sys.stdout
     sys.stdout = sys.stderr

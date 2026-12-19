@@ -4,6 +4,7 @@ from __future__ import annotations
 from functools import partial
 from dataclasses import dataclass
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -356,11 +357,64 @@ def _snippet(text: str, start: int) -> str:
     return ("…" if left else "") + value + ("…" if right < len(text) else "")
 
 
+MAX_OBSIDIAN_SETTINGS_BYTES = 256 * 1024
+MAX_EXCLUSION_FILTERS = 200
+
+
+def _excluded_by_obsidian(root: Path):
+    """Return a predicate for Obsidian's "Excluded files" (Settings > Files and links).
+
+    Obsidian stores them as ``userIgnoreFilters`` in ``.obsidian/app.json``: a plain
+    entry excludes paths starting with it, and an entry written as ``/pattern/`` is a
+    regular expression. Unreadable or malformed settings exclude nothing.
+    """
+    prefixes: list[str] = []
+    patterns: list[re.Pattern] = []
+    try:
+        with open(root / ".obsidian" / "app.json", "rb") as handle:
+            data = handle.read(MAX_OBSIDIAN_SETTINGS_BYTES + 1)
+        if len(data) <= MAX_OBSIDIAN_SETTINGS_BYTES:
+            filters = json.loads(data.decode("utf-8-sig")).get("userIgnoreFilters") or []
+            for entry in filters[:MAX_EXCLUSION_FILTERS] if isinstance(filters, list) else []:
+                if not isinstance(entry, str) or not entry.strip():
+                    continue
+                entry = entry.strip()
+                if len(entry) > 2 and entry.startswith("/") and entry.endswith("/"):
+                    try:
+                        patterns.append(re.compile(entry[1:-1]))
+                    except re.error:
+                        continue
+                else:
+                    prefixes.append(entry.lstrip("/").casefold())
+    except (OSError, ValueError, AttributeError):
+        pass
+
+    def excluded(relative: str, directory: bool = False) -> bool:
+        path = relative + "/" if directory else relative
+        folded = path.casefold()
+        return (any(folded.startswith(prefix) for prefix in prefixes)
+                or any(pattern.search(path) for pattern in patterns))
+
+    return excluded
+
+
+def _is_code_checkout(root: Path, relative: str) -> bool:
+    """A folder holding a Git checkout is source code, not notes."""
+    try:
+        return (root / relative / ".git").exists()
+    except OSError:
+        return False
+
+
 def search_notes(root_path: str, query: str) -> dict:
-    """Search visible Markdown notes with a deterministic case-insensitive substring."""
+    """Search visible Markdown notes with a deterministic case-insensitive substring.
+
+    Folders excluded in Obsidian's settings and Git checkouts inside the vault are skipped.
+    """
     if not isinstance(query, str) or not query.strip() or len(query) > MAX_SEARCH_QUERY:
         raise ValueError(f"query must contain 1 to {MAX_SEARCH_QUERY} characters.")
     root = _vault_root(root_path)
+    excluded = _excluded_by_obsidian(root)
     needle = query.strip().casefold()
     pending = ["."]
     results, scanned, entries_seen, truncated = [], 0, 0, False
@@ -376,9 +430,12 @@ def search_notes(root_path: str, query: str) -> dict:
                 break
             relative = entry["name"] if directory == "." else f"{directory}/{entry['name']}"
             if entry["type"] == "directory":
-                pending.append(relative)
+                if not excluded(relative, directory=True) and not _is_code_checkout(root, relative):
+                    pending.append(relative)
                 continue
             if entry["type"] != "file" or Path(entry["name"]).suffix.lower() != ".md":
+                continue
+            if excluded(relative):
                 continue
             scanned += 1
             if scanned > MAX_SCAN_NOTES:

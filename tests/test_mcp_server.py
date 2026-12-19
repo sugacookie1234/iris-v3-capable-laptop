@@ -83,6 +83,29 @@ class McpStdioTests(unittest.TestCase):
             self.assertIn("tasks_list", {tool["name"] for tool in replies[1]["result"]["tools"]})
             self.assertFalse(replies[2]["result"]["isError"])
 
+    def test_stdio_is_utf8_regardless_of_the_console_code_page(self):
+        title = "Café plan — “quoted” … été"
+        with tempfile.TemporaryDirectory() as data:
+            env = {key: value for key, value in os.environ.items()
+                   if key not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+            env.update(IRIS_MCP_DATA_DIR=data, PYTHONUTF8="0")
+            lines = [
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "tasks_create", "arguments": {"title": title}}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                 "params": {"name": "tasks_list", "arguments": {}}},
+            ]
+            done = subprocess.run(
+                [sys.executable, "-m", "iris.mcp_server"], cwd=ROOT, env=env, timeout=60,
+                input="".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines).encode("utf-8"),
+                capture_output=True,
+            )
+            self.assertNotIn(b"\r\n", done.stdout)
+            output = done.stdout.decode("utf-8")
+            self.assertNotIn("�", output)
+            listed = json.loads(output.splitlines()[1])["result"]["content"][0]["text"]
+            self.assertIn(title, listed)
+
 
 if __name__ == "__main__":
     unittest.main()

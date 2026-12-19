@@ -1438,3 +1438,16 @@ See [implementation, exact owner demonstration and live limitations](M611-WINDOW
 The first final-snapshot rerun on December 14 was interrupted by a full C: drive and is not counted as a pass. Only this sprint's generated test copy/evidence were moved to D:, and subsequent test TEMP/TMP and logs were directed to D:. No owner files were deleted; the disk recovery itself changed no implementation, assertions or deadlines, and the interrupted log is retained. The earlier pre-safeguard full pass remains historical evidence; the final D: run supplies the final result.
 
 The first D: recovery run passed 1409 tests with 4 skipped. A final review then added rejection of hard-linked files before reading/editing disposable documents; the existing containment test was extended without adding synthetic cases. The final Python, desktop and CAP-34 gates were run again on the final source after that safeguard. All earlier logs remain retained.
+
+## MCP brain live trial and fixes — December 19, 2026
+
+A live Claude Code session connected to `iris.mcp_server` from `.mcp.json` with no trust prompt or error. It listed all 12 IRIS tools and called only the read-only ones (`tasks_list`, `goals_list`, `daily_briefing`, `obsidian_search`) against owner data. Each call succeeded in about a second. The trial found two defects, now fixed:
+
+- **Encoding.** The server's stdio used the Windows ANSI code page (cp1252), so quotes, dashes and ellipses reached the client as U+FFFD, and stdout wrote CRLF line ends. stdin and stdout are now UTF-8 with LF. `tests.test_mcp_server` gains a stdio round-trip test with PYTHONUTF8 off; it fails without the fix.
+- **Vault scope.** The Obsidian vault is `D:\I.R.I.S`, and the repo and validation copies sit inside it, so note search returned code documents instead of notes. `search_notes` now honours Obsidian's Excluded files setting (`userIgnoreFilters` in `.obsidian/app.json`: plain path prefixes or `/regex/`; malformed settings exclude nothing) and always skips folders that contain `.git`. With the owner's approval, the code and validation folders were added to the vault's Excluded files. `tests.test_obsidian` gains two tests.
+
+Verification:
+- Fresh server against the real vault, searching "IRIS": 19 results, all under `IRIS/`. No U+FFFD and no CRLF.
+- Full suite with a clean `argv`: **1434 run, 0 failures, 4 skipped**.
+- Limitation: `python -m unittest discover -s tests -q` itself exits early because a test module parses `sys.argv` on import. Discovery has to run with a clean `argv`.
+- Future validation copies placed in the vault must be added to Excluded files unless they contain `.git`.
