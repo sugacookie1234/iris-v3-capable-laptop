@@ -39,6 +39,7 @@ SCENARIOS = [
     ("no tools: chat", "Hi IRIS, how are you today?"),
     ("no tools: declined", "Don't look anything up. What's 12 times 7?"),
     ("vague tasks: car", "Is there anything car-related I need to do?"),
+    ("calendar: tomorrow", "What's on my calendar tomorrow?"),
 ]
 
 
@@ -69,7 +70,19 @@ def main():
         "IRIS_OBSIDIAN_VAULT": str(vault),
         "IRIS_OBSIDIAN_ROOT": str(vault),
         "IRIS_OBSIDIAN_INDEX": "index.md",
+        "IRIS_CALENDAR_ROOT": str(root),
+        "IRIS_CALENDAR_PATH": "calendar.ics",
     })
+    # Synthetic calendar: a supplier call tomorrow at 14:00 and a weekly Monday lecture.
+    from datetime import date, timedelta
+    tomorrow = (date.today() + timedelta(days=1)).strftime("%Y%m%d")
+    (root / "calendar.ics").write_text(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+        f"BEGIN:VEVENT\r\nUID:a@synthetic\r\nDTSTART;TZID=America/New_York:{tomorrow}T140000\r\n"
+        f"DTEND;TZID=America/New_York:{tomorrow}T150000\r\nSUMMARY:Supplier call with Northwind\r\nEND:VEVENT\r\n"
+        "BEGIN:VEVENT\r\nUID:b@synthetic\r\nDTSTART;TZID=America/New_York:20250106T090000\r\n"
+        "DTEND;TZID=America/New_York:20250106T100000\r\nRRULE:FREQ=WEEKLY;BYDAY=MO\r\n"
+        "SUMMARY:Weekly COMP 248 lecture\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", encoding="utf-8", newline="")
     with TaskStore(root / "tasks.sqlite3") as store:
         store.create(title="Finalise launch checklist")
         store.create(title="Pay internet bill")

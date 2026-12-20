@@ -678,3 +678,16 @@ Live/manual test + device/provider: Dell; OpenRouter free model; synthetic data:
 Privacy/cost/permission impact: one owner-approved 90 MB model download (Apache-2.0) to .local; all embedding local; no paid service
 Unresolved limitations: small English embedding model; clap-length limit tuned on synthetic levels; pane voice still on hold
 Next action: owner chooses Phase 2 (calendar/Gmail) or Phase 3 (finances). See [MEMORY-SEARCH.md](MEMORY-SEARCH.md) and [PANE-VOICE.md](PANE-VOICE.md)
+
+### 2026-12-20 Phase 2 step 1: calendar via private iCal link (Claude)
+
+Date: 2026-12-20
+Capability IDs: CAP-17
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Read the owner's calendar through a private iCal link`)
+Status before -> after: CAP-17 DESIGNED -> IN-PROGRESS (automated tests and synthetic live run; owner's real calendar not yet connected)
+Code paths changed: `iris/calendar_sync.py` (new), `iris/calendar.py` (tomorrow/date periods, DURATION, CR handling), `iris/terminal.py`, `iris/desktop/runtime.py`, `iris/mcp_server.py`, `iris/desktop/setup.py`, `iris/brain/engine.py` (no listing unretrieved records)
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1499 run, OK (4 skipped)
+Live/manual test + device/provider: Dell; OpenRouter free model; synthetic calendar: "what's on my calendar tomorrow?" 0/3 -> 3/3 after adding `period: tomorrow`
+Privacy/cost/permission impact: owner-supplied private link stored encrypted (DPAPI), never logged; local copy drops descriptions, attendees and links; read-only; no paid service
+Unresolved limitations: requires the owner to paste the link; one calendar only; no writes (by design)
+Next action: owner sets the link with `python -m iris.calendar_sync --set-link`; then Gmail (read/draft) or finances. See [CALENDAR.md](CALENDAR.md)

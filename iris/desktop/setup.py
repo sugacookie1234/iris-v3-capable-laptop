@@ -41,6 +41,16 @@ def main():
     vault = ask('Optional Obsidian vault path', 'IRIS_OBSIDIAN_VAULT')
     if vault and not Path(vault).expanduser().is_dir():
         raise ValueError('The Obsidian vault folder does not exist.')
+    calendar = getpass('Optional private iCal calendar link (hidden; blank keeps saved; none removes): ').strip()
+    calendar = '' if calendar.lower() == 'none' else (calendar or current.get('IRIS_CALENDAR_ICS_URL', ''))
+    if calendar:
+        from iris.calendar_sync import CalendarSyncError, _validated
+        try:
+            _validated(calendar)
+        except CalendarSyncError:
+            # A mistyped link must not discard the rest of setup.
+            print('That is not an https:// or webcal:// iCal link; the calendar link was not changed.')
+            calendar = current.get('IRIS_CALENDAR_ICS_URL', '')
     automatic = ask('Automatically organize commitments, goals and notes, and deliver desktop reminders (true/false)',
                     'IRIS_AUTO_ORGANIZE_ENABLED', 'false').lower()
     sms_reminders = ask('Also send due reminders to your own number once Twilio is configured (true/false)',
@@ -57,7 +67,8 @@ def main():
                'IRIS_COUNCIL_CHAIRMAN_MODEL': chairman,
                'IRIS_OBSIDIAN_VAULT': str(Path(vault).expanduser()) if vault else '',
                'IRIS_OBSIDIAN_ROOT': str(Path(vault).expanduser()) if vault else '',
-               'IRIS_AUTO_ORGANIZE_ENABLED': automatic, 'IRIS_AUTO_REMINDER_SMS': sms_reminders}
+               'IRIS_AUTO_ORGANIZE_ENABLED': automatic, 'IRIS_AUTO_REMINDER_SMS': sms_reminders,
+               'IRIS_CALENDAR_ICS_URL': calendar}
     # Explicitly use the selected legacy provider for every role, including after switching providers.
     for role in ('FAST', 'DEEP', 'COUNCIL_STRATEGIST', 'COUNCIL_SKEPTIC', 'COUNCIL_CHAIRMAN'):
         updates['IRIS_' + role + '_PROVIDER'] = 'terminal'

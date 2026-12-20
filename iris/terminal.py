@@ -277,6 +277,12 @@ def _timeout_value(raw: str, variable: str) -> float:
     return timeout
 
 
+def _synced_calendar() -> tuple[str, str]:
+    """(root, file) of the local copy kept by iris.calendar_sync."""
+    from iris.calendar_sync import DEFAULT_DIR, FILE_NAME
+    return str(DEFAULT_DIR), FILE_NAME
+
+
 def load_config(environ: Mapping[str, str] | None = None) -> ChatConfig:
     from iris.local_config import effective_environment
     env = effective_environment(environ)
@@ -394,8 +400,14 @@ def load_config(environ: Mapping[str, str] | None = None) -> ChatConfig:
         workspace_root=env.get("IRIS_WORKSPACE_ROOT", "").strip() or None,
         tasks_path=env.get("IRIS_TASKS_PATH", "").strip() or None,
         timezone=local_zone(env.get("IRIS_TIMEZONE") or "America/Toronto").key,
-        calendar_path=env.get("IRIS_CALENDAR_PATH", "").strip() or None,
-        calendar_root=env.get("IRIS_CALENDAR_ROOT", "").strip() or env.get("IRIS_WORKSPACE_ROOT", "").strip() or None,
+        # A private iCal link (IRIS_CALENDAR_ICS_URL) is synced to .local/calendar/subscribed.ics,
+        # which becomes the calendar unless an explicit calendar file is configured.
+        calendar_path=(env.get("IRIS_CALENDAR_PATH", "").strip()
+                       or (_synced_calendar()[1] if env.get("IRIS_CALENDAR_ICS_URL", "").strip() else None)),
+        calendar_root=(env.get("IRIS_CALENDAR_ROOT", "").strip()
+                       or (_synced_calendar()[0] if env.get("IRIS_CALENDAR_ICS_URL", "").strip()
+                           and not env.get("IRIS_CALENDAR_PATH", "").strip() else None)
+                       or env.get("IRIS_WORKSPACE_ROOT", "").strip() or None),
         goals_path=env.get("IRIS_GOALS_PATH", "").strip() or None,
         obsidian_root=(env.get("IRIS_OBSIDIAN_VAULT", "").strip()
                        or env.get("IRIS_OBSIDIAN_ROOT", "").strip() or None),

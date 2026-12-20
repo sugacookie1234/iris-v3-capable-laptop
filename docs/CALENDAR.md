@@ -1,0 +1,49 @@
+# Calendar via a private iCal link (Phase 2, step 1)
+
+Author: Claude (see [AUTHORSHIP.md](AUTHORSHIP.md)). 2026-12-20.
+
+## What it does
+
+IRIS reads your Google, Outlook or iCloud calendar through the calendar's **private iCal
+address**: read-only, no sign-in flow, no OAuth app, no new packages.
+
+1. [iris/calendar_sync.py](../iris/calendar_sync.py) downloads the feed over HTTPS at startup and
+   every 30 minutes (desktop app and the Claude Code MCP server), and writes a slimmed copy to
+   `.local/calendar/subscribed.ics`.
+2. The existing read-only `calendar_list` tool and the daily briefing read that local file. The
+   tool never touches the network.
+
+Slimming keeps events from 30 days ago to a year ahead plus repeating events, and only the
+properties IRIS uses (title, times, repeat rules, location). Descriptions, attendees, links,
+conference details and reminders are dropped: less personal data on disk, and meeting passcodes
+can no longer make the reader refuse the file. The nearest events are kept if the copy would
+exceed the reader's 64 KiB limit.
+
+## Setting it up (owner)
+
+1. Google Calendar → Settings → your calendar → **Integrate calendar** → copy **Secret address in
+   iCal format**. (Outlook: Publish calendar → ICS link. iCloud: Public calendar link.)
+2. Run `.venv\Scripts\python.exe -m iris.calendar_sync --set-link` and paste it (hidden). It is
+   saved encrypted for your Windows account as `IRIS_CALENDAR_ICS_URL` and synced immediately;
+   only event counts are printed. `setup.bat` also asks for it (blank keeps, `none` removes).
+3. Restart IRIS. `--remove-link` forgets the link and deletes the local copy.
+
+The link is a credential: anyone holding it can read the calendar. IRIS never prints, logs or
+includes it in error messages; reset it in Google Calendar if it ever leaks.
+
+## Calendar tool improvements found while testing
+
+| Found | Fix |
+|---|---|
+| "What's on my calendar tomorrow?" answered "no events" 3/3 with the free model: `days` counts today, so `days: 1` meant today only and tomorrow was not expressible | `calendar_list` takes `period: tomorrow` and `date: YYYY-MM-DD`; live 3/3 correct afterwards |
+| An event with `DURATION` instead of `DTEND` made the whole calendar unreadable | RFC 5545 durations (`PT1H30M`, `P1D`, `P2W`) are supported |
+| A lone or doubled carriage return was rejected as a control character | treated as a line break |
+| "What's on my plate?" once listed invented tasks without calling a tool | tool policy forbids listing tasks, goals, events or notes not returned by a tool this request; next runs 3/3 used tools |
+
+## Verification
+
+`tests/test_calendar_sync.py` (12 tests): slimming keeps the window and repeating events and drops
+private details, size trimming, the synced copy read by `list_events` with correct local times,
+webcal→https, rejection of http and non-calendar responses without echoing the link, background
+status, configuration precedence, tomorrow/date periods, DURATION, doubled CRs. Full suite 1499
+run, OK (4 skipped). Not yet run against the owner's real calendar (needs the owner's link).

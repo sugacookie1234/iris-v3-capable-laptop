@@ -1,0 +1,192 @@
+"""Private iCal link sync: slimmed local copy readable by the existing calendar tool."""
+from datetime import date, datetime
+import io
+from pathlib import Path
+import tempfile
+import unittest
+from zoneinfo import ZoneInfo
+
+from iris.calendar import CalendarSource, list_events
+from iris.calendar_sync import (CalendarSyncError, CalendarSyncer, FILE_NAME, MAX_LOCAL, configured_url,
+                                slim, sync)
+from iris.terminal import load_config
+
+TODAY = date(2026, 12, 20)
+LINK = "https://calendar.google.com/calendar/ical/synthetic%40example.com/private-0123456789abcdef/basic.ics"
+
+FEED = """BEGIN:VCALENDAR\r
+PRODID:-//Google Inc//Google Calendar 70.9054//EN\r
+VERSION:2.0\r
+CALSCALE:GREGORIAN\r
+X-WR-CALNAME:Synthetic\r
+X-WR-TIMEZONE:America/Toronto\r
+BEGIN:VTIMEZONE\r
+TZID:America/Toronto\r
+BEGIN:STANDARD\r
+TZOFFSETFROM:-0400\r
+TZOFFSETTO:-0500\r
+TZNAME:EST\r
+DTSTART:19701101T020000\r
+RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU\r
+END:STANDARD\r
+END:VTIMEZONE\r
+BEGIN:VEVENT\r
+DTSTART;TZID=America/Toronto:20261221T140000\r
+DTEND;TZID=America/Toronto:20261221T150000\r
+UID:upcoming@synthetic\r
+SUMMARY:Supplier call with Northwind\r
+DESCRIPTION:Join https://zoom.example/j/123?pwd=SyntheticPasscode123 meeting\r
+ continues on a folded line\r
+ATTENDEE;CN=Someone:mailto:someone@example.com\r
+LOCATION:Online\r
+BEGIN:VALARM\r
+ACTION:DISPLAY\r
+TRIGGER:-PT10M\r
+END:VALARM\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+DTSTART;VALUE=DATE:20230105\r
+UID:old@synthetic\r
+SUMMARY:Ancient event\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+DTSTART;TZID=America/Toronto:20250106T090000\r
+DTEND;TZID=America/Toronto:20250106T100000\r
+RRULE:FREQ=WEEKLY;BYDAY=MO\r
+UID:weekly@synthetic\r
+SUMMARY:Weekly COMP 248 lecture\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+DTSTART;VALUE=DATE:20290101\r
+UID:far@synthetic\r
+SUMMARY:Far future\r
+END:VEVENT\r
+END:VCALENDAR\r
+"""
+
+
+class FakeOpener:
+    def __init__(self, body=FEED.encode(), error=None):
+        self.body, self.error, self.requests = body, error, []
+
+    def open(self, request, timeout):
+        self.requests.append(request)
+        if self.error:
+            raise self.error
+        return io.BytesIO(self.body)
+
+
+class SlimTests(unittest.TestCase):
+    def test_keeps_window_and_recurring_drops_private_details(self):
+        text, counts = slim(FEED, today=TODAY)
+        self.assertEqual((counts["events_in_feed"], counts["events_kept"]), (4, 2))
+        self.assertIn("Supplier call with Northwind", text)
+        self.assertIn("Weekly COMP 248 lecture", text)
+        for gone in ("Ancient event", "Far future", "pwd=", "mailto:", "VALARM", "DESCRIPTION", "X-WR-CALNAME"):
+            self.assertNotIn(gone, text)
+        self.assertIn("BEGIN:VTIMEZONE", text)
+
+    def test_large_feed_is_trimmed_to_fit_nearest_first(self):
+        events = "".join(
+            f"BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:2027{(i % 12) + 1:02}{(i % 27) + 1:02}\r\nUID:e{i}\r\n"
+            f"SUMMARY:Event {i} {'x' * 200}\r\nEND:VEVENT\r\n" for i in range(600))
+        text, counts = slim("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" + events + "END:VCALENDAR\r\n", today=TODAY)
+        self.assertLessEqual(len(text.encode()), MAX_LOCAL)
+        self.assertGreater(counts["dropped_for_size"], 0)
+
+
+class SyncTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_synced_copy_is_readable_by_the_calendar_tool(self):
+        sync(LINK, self.tmp.name, opener=FakeOpener(), today=TODAY)
+        source = CalendarSource(self.tmp.name, FILE_NAME, "America/Toronto")
+        listed = list_events(source, "upcoming", 7, at=datetime(2026, 12, 20, 12, tzinfo=ZoneInfo("America/Toronto")))
+        events = {event["title"]: event for event in listed["events"]}
+        self.assertEqual(events["Supplier call with Northwind"]["start_local"], "2026-12-21T14:00:00-05:00")
+        self.assertEqual(events["Weekly COMP 248 lecture"]["start_local"], "2026-12-21T09:00:00-05:00")
+
+    def test_webcal_links_become_https(self):
+        opener = FakeOpener()
+        sync("webcal://p01-caldav.icloud.com/published/2/synthetic", self.tmp.name, opener=opener, today=TODAY)
+        self.assertTrue(opener.requests[0].full_url.startswith("https://"))
+
+    def test_rejects_insecure_or_non_calendar_and_never_echoes_the_link(self):
+        for link, opener in (("http://calendar.example/basic.ics", FakeOpener()),
+                             (LINK, FakeOpener(body=b"<html>sign in</html>"))):
+            with self.subTest(link=link), self.assertRaises(CalendarSyncError) as caught:
+                sync(link, self.tmp.name, opener=opener, today=TODAY)
+            self.assertNotIn("private-0123456789abcdef", str(caught.exception))
+        self.assertFalse((Path(self.tmp.name) / FILE_NAME).exists())
+
+    def test_background_failure_is_a_status_without_the_link(self):
+        syncer = CalendarSyncer(LINK, self.tmp.name)
+        import urllib.error
+        from unittest.mock import patch
+        with patch("iris.calendar_sync.download", side_effect=CalendarSyncError("The calendar host could not be reached.")):
+            status = syncer.sync_now()
+        self.assertEqual(status["state"], "error")
+        self.assertNotIn("private", status["message"])
+
+
+class CalendarPeriodTests(unittest.TestCase):
+    """'Tomorrow' and specific days were not expressible: days=1 means today only."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        sync(LINK, self.tmp.name, opener=FakeOpener(), today=TODAY)
+        self.source = CalendarSource(self.tmp.name, FILE_NAME, "America/Toronto")
+        self.at = datetime(2026, 12, 20, 8, 30, tzinfo=ZoneInfo("America/Toronto"))  # Sunday morning
+
+    def titles(self, **kwargs):
+        return sorted(e["title"] for e in list_events(self.source, at=self.at, **kwargs)["events"])
+
+    def test_tomorrow(self):
+        self.assertEqual(self.titles(period="tomorrow"), ["Supplier call with Northwind", "Weekly COMP 248 lecture"])
+        self.assertEqual(self.titles(period="today"), [])
+
+    def test_specific_date(self):
+        self.assertEqual(self.titles(date="2026-12-28"), ["Weekly COMP 248 lecture"])
+        with self.assertRaises(ValueError):
+            self.titles(date="28/12/2026")
+
+    def test_duration_events_no_longer_break_the_calendar(self):
+        path = Path(self.tmp.name) / "duration.ics"
+        path.write_bytes(b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:d@s\r\n"
+                         b"DTSTART:20261221T150000Z\r\nDURATION:PT1H30M\r\nSUMMARY:Dentist\r\nEND:VEVENT\r\n"
+                         b"END:VCALENDAR\r\n")
+        events = list_events(CalendarSource(self.tmp.name, "duration.ics", "America/Toronto"),
+                             period="tomorrow", at=self.at)["events"]
+        self.assertEqual((events[0]["title"], events[0]["end_local"]), ("Dentist", "2026-12-21T11:30:00-05:00"))
+
+    def test_doubled_carriage_returns_are_line_breaks(self):
+        path = Path(self.tmp.name) / "crcr.ics"
+        path.write_bytes(b"BEGIN:VCALENDAR\r\r\nVERSION:2.0\r\r\nBEGIN:VEVENT\r\r\nUID:c@s\r\r\n"
+                         b"DTSTART:20261221T150000Z\r\r\nDTEND:20261221T160000Z\r\r\nSUMMARY:Gym\r\r\n"
+                         b"END:VEVENT\r\r\nEND:VCALENDAR\r\r\n")
+        events = list_events(CalendarSource(self.tmp.name, "crcr.ics", "America/Toronto"),
+                             period="tomorrow", at=self.at)["events"]
+        self.assertEqual([e["title"] for e in events], ["Gym"])
+
+
+class ConfigTests(unittest.TestCase):
+    def test_link_makes_the_synced_copy_the_calendar(self):
+        base = {"IRIS_PROVIDER_URL": "http://127.0.0.1:9", "IRIS_MODEL": "m"}
+        self.assertIsNone(load_config(base).calendar_path)
+        config = load_config(dict(base, IRIS_CALENDAR_ICS_URL=LINK))
+        self.assertEqual(config.calendar_path, FILE_NAME)
+        self.assertTrue(config.calendar_root.replace("\\", "/").endswith(".local/calendar"))
+        self.assertEqual(configured_url({"IRIS_CALENDAR_ICS_URL": "  "}), None)
+
+    def test_explicit_calendar_file_wins(self):
+        config = load_config({"IRIS_PROVIDER_URL": "http://127.0.0.1:9", "IRIS_MODEL": "m",
+                              "IRIS_CALENDAR_ICS_URL": LINK, "IRIS_CALENDAR_PATH": "mine.ics",
+                              "IRIS_CALENDAR_ROOT": "D:/somewhere"})
+        self.assertEqual((config.calendar_path, config.calendar_root), ("mine.ics", "D:/somewhere"))
+
+
+if __name__ == "__main__":
+    unittest.main()

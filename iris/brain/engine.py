@@ -299,6 +299,8 @@ class IRISBrain:
                 "So when the user asks you to add, complete, update or delete something, call that tool "
                 "immediately in your first step, using the user's own words; do not look anything up first. "
                 "Never say a change was made unless its tool result reports success. "
+                "Never list the owner's tasks, goals, calendar events or notes unless a tool returned them "
+                "in this request; to answer about them, call the tool. Inventing them is a serious error. "
                 "Do not repeat a call you have already made. "
                 "When the user asks about their own work, projects, people, suppliers, plans, notes, tasks or "
                 "schedule, look it up with the read-only tools before saying you lack the information; "
