@@ -129,6 +129,21 @@ class DeviceSelectionTests(unittest.TestCase):
             self.assertEqual(self.choose(), (2, "USB microphone"))
             self.assertEqual([call.args[1] for call in probe.call_args_list], [0, 2])
 
+    def test_noise_suppressed_quiet_default_is_kept(self):
+        # A quiet room on a processed Windows microphone stays just above zero: still alive.
+        with patch.object(clap, "_probe_input_max_rms", return_value=0.0004) as probe:
+            self.assertEqual(self.choose(), (0, "Default microphone"))
+            self.assertEqual([call.args[1] for call in probe.call_args_list], [0])
+
+    def test_scan_skips_exclusive_kernel_streaming_inputs(self):
+        self.audio.devices = [{"name": "Default microphone", "max_input_channels": 1, "hostapi": 0},
+                              {"name": "Mic input with SST", "max_input_channels": 2, "hostapi": 1},
+                              {"name": "USB microphone", "max_input_channels": 2, "hostapi": 0}]
+        self.audio.query_hostapis = lambda index: {"name": ["MME", "Windows WDM-KS"][index]}
+        with patch.object(clap, "_probe_input_max_rms", side_effect=[0, 0.02]) as probe:
+            self.assertEqual(self.choose(), (2, "USB microphone"))
+            self.assertEqual([call.args[1] for call in probe.call_args_list], [0, 2])
+
     def test_quiet_or_unavailable_inputs_keep_valid_default(self):
         with patch.object(clap, "_probe_input_max_rms", side_effect=[None, 0.0001]):
             self.assertEqual(self.choose()[0], 0)

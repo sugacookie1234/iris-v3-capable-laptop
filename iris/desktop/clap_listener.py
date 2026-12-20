@@ -130,6 +130,18 @@ def _probe_input_max_rms(audio: Any, device: int, cancel: threading.Event,
         return None
 
 
+def _exclusive_raw_input(audio: Any, device: Mapping[str, Any]) -> bool:
+    """Windows kernel-streaming (WDM-KS) inputs: raw, exclusive and unknown to the browser.
+
+    Choosing one locks other recorders out and cannot be matched to the page's recorder, so
+    the automatic scan skips them; IRIS_INPUT_DEVICE can still select one explicitly.
+    """
+    try:
+        return "WDM-KS" in str(audio.query_hostapis(device.get("hostapi"))["name"])
+    except Exception:
+        return False
+
+
 def _choose_input_device(audio: Any, environment: Mapping[str, str],
                          cancel: threading.Event, alive: Callable[[], bool],
                          clock: Callable[[], float], rms: Callable[[Any], float]
@@ -171,14 +183,17 @@ def _choose_input_device(audio: Any, environment: Mapping[str, str],
         default = None
     if default is not None:
         peak = probe(default)
-        if peak is not None and peak >= INPUT_SILENT_RMS:
+        # A quiet room is normal: Windows noise suppression keeps a working microphone just
+        # above zero. Only a default that cannot open or delivers exact digital silence
+        # (muted/dead) justifies looking elsewhere.
+        if peak is not None and peak > 0:
             return selected(default)
 
     best_index, best_peak = None, -1.0
     for index in devices:
         if not alive():
             raise _Cancelled
-        if index == default:
+        if index == default or _exclusive_raw_input(audio, devices[index]):
             continue
         peak = probe(index)
         if peak is not None and peak > best_peak:
