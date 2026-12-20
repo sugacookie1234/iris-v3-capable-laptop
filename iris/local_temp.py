@@ -23,3 +23,9 @@ def keep_temp_local(root: Path = ROOT) -> Path:
     os.environ.setdefault('PIP_CACHE_DIR', str(local / 'pip-cache'))
     tempfile.tempdir = None  # re-read TEMP on the next gettempdir() call
     return temp
+
+
+def persistent_caches(root: Path = ROOT) -> None:
+    """Enable on-disk caches under `.local`. Called only by real launches (`__main__`),
+    never by code that tests import, so test runs cannot write to the owner's data."""
+    os.environ.setdefault('IRIS_EMBEDDING_CACHE', str(Path(root) / '.local' / 'note_embeddings.sqlite3'))

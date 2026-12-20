@@ -10,6 +10,9 @@ from iris.memory.store import MemoryStore
 
 
 _WORD_RE = re.compile(r"[A-Za-z0-9_'-]+")
+# Cosine similarity (all-MiniLM-L6-v2) at which a memory counts as related without shared words.
+SEMANTIC_MIN = 0.33
+SEMANTIC_WEIGHT = 40.0
 
 
 def _now() -> str:
@@ -19,8 +22,9 @@ def _now() -> str:
 class MemoryRetriever:
     """Search active memory without invoking models or external services."""
 
-    def __init__(self, store: MemoryStore) -> None:
+    def __init__(self, store: MemoryStore, embedder=None) -> None:
         self.store = store
+        self._embedder = embedder  # tests inject one; otherwise the local model if installed
         self._fts_available = self._ensure_fts()
 
     def _ensure_fts(self) -> bool:
@@ -50,6 +54,22 @@ class MemoryRetriever:
             ((row["id"], row["subject"], row["key"], row["summary"]) for row in rows),
         )
         connection.commit()
+
+    def _similarity(self, query: str, clauses: list[str], params: list[object]) -> dict[str, float]:
+        """Cosine similarity of the query to each eligible memory; empty when no local model."""
+        from iris.memory.embeddings import VectorCache, get_embedder
+        embedder = self._embedder if self._embedder is not None else get_embedder()
+        if embedder is None:
+            return {}
+        rows = self.store._connection.execute(
+            "SELECT id, subject, key, summary FROM memory_items WHERE " + " AND ".join(clauses), params
+        ).fetchall()
+        if not rows:
+            return {}
+        items = [(row["id"], f"{row['subject']}: {row['key']}. {row['summary']}") for row in rows]
+        matrix = VectorCache(self.store._connection).vectors(embedder, "memory", items)
+        scores = matrix @ embedder.embed([query])[0]
+        return {item_id: float(score) for (item_id, _), score in zip(items, scores)}
 
     @staticmethod
     def _terms(query: str) -> tuple[str, ...]:
@@ -92,7 +112,11 @@ class MemoryRetriever:
             clauses.append("subject = ?")
             params.append(subject)
         candidate_ids = self._candidate_ids(query, terms)
+        # Meaning matches join the word matches: "vehicle" can find a memory about a "car".
+        similarity = self._similarity(query, clauses, params) if terms else {}
+        semantic_ids = {item_id for item_id, value in similarity.items() if value >= SEMANTIC_MIN}
         if candidate_ids is not None:
+            candidate_ids = candidate_ids | semantic_ids
             if not candidate_ids:
                 return ()
             placeholders = ", ".join("?" for _ in candidate_ids)
@@ -104,6 +128,9 @@ class MemoryRetriever:
                 text_clauses.append("(subject LIKE ? OR key LIKE ? OR summary LIKE ?)")
                 pattern = f"%{term}%"
                 params.extend((pattern, pattern, pattern))
+            if semantic_ids:
+                text_clauses.append(f"id IN ({', '.join('?' for _ in semantic_ids)})")
+                params.extend(sorted(semantic_ids))
             clauses.append("(" + " OR ".join(text_clauses) + ")")
         rows = self.store._connection.execute(
             "SELECT * FROM memory_items WHERE " + " AND ".join(clauses), params
@@ -130,8 +157,9 @@ class MemoryRetriever:
                     expiry = 1.0 / (1.0 + max(0.0, days) / 30.0)
                 except ValueError:
                     pass
+            meaning = max(0.0, similarity.get(item.id, 0.0)) * SEMANTIC_WEIGHT
             return (subject_match * 100 + key_match * 20 + text_match * 5 + category_match * 8
-                    + confirmation * 4 + item.confidence * 3 + recency + expiry, item.id)
+                    + confirmation * 4 + item.confidence * 3 + recency + expiry + meaning, item.id)
 
         items.sort(key=score, reverse=True)
         selected: list[MemoryItem] = []

@@ -10,6 +10,14 @@ import unittest
 from unittest.mock import Mock, patch
 
 from iris.desktop import app, server
+
+
+def setUpModule():
+    # server.main()/app.main() route TEMP and caches to the real .local for the whole process;
+    # tests must not change where later tests write.
+    replacement = patch('iris.local_temp.keep_temp_local')
+    replacement.start()
+    unittest.addModuleCleanup(replacement.stop)
 from iris.desktop.instance import AlreadyRunning, instance_guard
 
 

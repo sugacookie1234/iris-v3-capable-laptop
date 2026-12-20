@@ -175,4 +175,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    from iris.local_temp import persistent_caches
+    persistent_caches()
     raise SystemExit(main())
