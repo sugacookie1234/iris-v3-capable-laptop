@@ -202,6 +202,14 @@ def parse_events(text: str, zone: str) -> list[dict]:
     return events
 
 
+_WEEKDAYS = ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')
+
+
+def _week_start(day, wkst: str):
+    """First day of the week containing `day`, for a week starting on `wkst` (RFC 5545 WKST)."""
+    return day - timedelta(days=(day.weekday() - _WEEKDAYS.index(wkst)) % 7)
+
+
 def _rule(prop, start, all_day, zone):
     if prop is None:
         return None
@@ -210,7 +218,8 @@ def _rule(prop, start, all_day, zone):
     rule = dict(p.split('=', 1) for p in parts if '=' in p)
     if params or len(rule) != len(parts) or set(rule) - {'FREQ', 'INTERVAL', 'COUNT', 'UNTIL', 'BYDAY', 'WKST'}:
         raise ValueError('Unsupported recurrence rule.')
-    if rule.get('FREQ') not in {'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'} or rule.get('WKST', 'MO') != 'MO':
+    # Week start matters only for multi-week intervals; Google Calendar often sends WKST=SU.
+    if rule.get('FREQ') not in {'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'} or rule.get('WKST', 'MO') not in _WEEKDAYS:
         raise ValueError('Unsupported recurrence frequency or week start.')
     for key in ('INTERVAL', 'COUNT'):
         if key in rule and (not rule[key].isdigit() or not 1 <= int(rule[key]) <= MAX_EXPANSION):
@@ -319,7 +328,8 @@ def list_events(source: CalendarSource, period: str = 'upcoming', days: int = 7,
             if candidate.astimezone(UTC) >= upper.astimezone(UTC):
                 break
             if rule and rule['FREQ'] == 'WEEKLY':
-                week = ((candidate.date() - timedelta(days=candidate.weekday())) - (start.date() - timedelta(days=start.weekday()))).days // 7
+                wkst = rule.get('WKST', 'MO')
+                week = (_week_start(candidate.date(), wkst) - _week_start(start.date(), wkst)).days // 7
                 weekdays = rule.get('BYDAY', ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')[start.weekday()]).split(',')
                 if week % int(rule.get('INTERVAL', 1)) or ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')[candidate.weekday()] not in weekdays:
                     continue

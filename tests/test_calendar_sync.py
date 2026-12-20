@@ -86,6 +86,14 @@ class SlimTests(unittest.TestCase):
             self.assertNotIn(gone, text)
         self.assertIn("BEGIN:VTIMEZONE", text)
 
+    def test_series_that_ended_before_the_window_is_dropped(self):
+        ended = ("BEGIN:VEVENT\r\nDTSTART:20250106T140000Z\r\nRRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20250501T000000Z\r\n"
+                 "UID:ended@synthetic\r\nSUMMARY:Last year's class\r\nEND:VEVENT\r\n")
+        text, counts = slim(FEED.replace("END:VCALENDAR", ended + "END:VCALENDAR"), today=TODAY)
+        self.assertNotIn("Last year's class", text)
+        self.assertIn("Weekly COMP 248 lecture", text)  # open-ended series stays
+        self.assertEqual(counts["events_kept"], 2)
+
     def test_large_feed_is_trimmed_to_fit_nearest_first(self):
         events = "".join(
             f"BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:2027{(i % 12) + 1:02}{(i % 27) + 1:02}\r\nUID:e{i}\r\n"

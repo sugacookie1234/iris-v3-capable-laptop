@@ -728,3 +728,15 @@ Live/manual test + device/provider: Dell; Claude Code 2.1.325 on the owner's sub
 Privacy/cost/permission impact: warm-up uses one small message of the owner's Claude subscription per launch; no new permissions (built-in tools removed, allow-list unchanged)
 Unresolved limitations: Notion lookups are still the slowest (large results); speech starts only after the whole reply; short-reply rule not yet checked by the owner
 Next action: owner tries it; possible next step is speaking the first sentence while Claude is still writing
+### 2026-12-20 Calendar fixes from the owner's real feed (Claude)
+
+Date: 2026-12-20
+Capability IDs: CAP-17
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Read Google's Sunday week start and drop ended calendar series`)
+Status before -> after: CAP-17 IN-PROGRESS (unchanged; owner's link set, but it points to a calendar with no current events)
+Code paths changed: `iris/calendar.py` (any WKST; week counting from WKST), `iris/calendar_sync.py` (drop series ended before the window or starting after it), `tests/test_calendar.py`, `tests/test_calendar_sync.py`, `docs/CALENDAR.md`
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1519 run, OK (4 skipped)
+Live/manual test + device/provider: owner's real feed, 322 events: before, listing raised "Unsupported recurrence frequency or week start" (22 events with WKST=SU) and the local copy held 192 ended series and no current events; after, listing works, the feed's newest one-off event is October 2026 and every series ended by May 2026, so today/tomorrow/7 days correctly show 0 events
+Privacy/cost/permission impact: none; only counts by month were inspected, no titles printed
+Unresolved limitations: one calendar link only; the owner's current events (sleep/wake blocks, finals) are on a different calendar; one unreadable event still blocks the whole calendar by design
+Next action: owner sets the secret link of the calendar that holds current events, or IRIS gains support for several links

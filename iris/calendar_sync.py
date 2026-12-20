@@ -130,10 +130,22 @@ def slim(text: str, *, today: date | None = None) -> tuple[str, dict]:
             header.append(line)
     kept, scanned = [], len(events)
     for event in events:
-        recurring = any(line.upper().startswith("RRULE") for line in event)
+        rrule = next((line for line in event if line.upper().startswith("RRULE")), None)
+        recurring = rrule is not None
         when = _event_date(event, "RECURRENCE-ID") or _event_date(event, "DTSTART")
         if when is None:
             continue
+        if recurring:
+            # A series that stopped repeating before the window is history, not a current event;
+            # keeping it crowded current one-off events out of the size limit (seen 2026-12-20).
+            until = re.search(r"UNTIL=(\d{8})", rrule.upper())
+            try:
+                if until and datetime.strptime(until.group(1), "%Y%m%d").date() < start:
+                    continue
+            except ValueError:
+                pass
+            if when > end:
+                continue
         if recurring or start <= when <= end:
             kept.append((abs((when - today).days) if not recurring else 0, event))
     kept.sort(key=lambda item: item[0])  # nearest first, so trimming drops the most distant events

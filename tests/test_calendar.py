@@ -60,6 +60,15 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(sum(e['uid'] == 'monthly' for e in result), 1)
         self.assertEqual(sum(e['uid'] == 'yearly' for e in result), 1)
 
+    def test_sunday_week_start_counts_fortnights_from_sunday(self):
+        # Every second week on Sunday and Monday; Google Calendar sends WKST=SU.
+        # 2026-09-13 is a Sunday: with a Sunday week start, 13+14 are week 0, 27+28 week 2.
+        self.write('UID:fortnight\nDTSTART:20260913T170000Z\n'
+                   'RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=SU;UNTIL=20261001T000000Z')
+        self.at = datetime(2026, 9, 13, 12, tzinfo=timezone.utc)
+        days = [e['start'][:10] for e in self.events('upcoming', 31)]
+        self.assertEqual(days, ['2026-09-13', '2026-09-14', '2026-09-27', '2026-09-28'])
+
     def test_recurrence_preserves_local_time_across_dst(self):
         self.at = datetime(2026, 10, 31, 12, tzinfo=timezone.utc)
         self.write('UID:dst\nDTSTART;TZID=America/Toronto:20261031T090000\nRRULE:FREQ=DAILY;COUNT=3')

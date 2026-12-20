@@ -39,6 +39,11 @@ includes it in error messages; reset it in Google Calendar if it ever leaks.
 | An event with `DURATION` instead of `DTEND` made the whole calendar unreadable | RFC 5545 durations (`PT1H30M`, `P1D`, `P2W`) are supported |
 | A lone or doubled carriage return was rejected as a control character | treated as a line break |
 | "What's on my plate?" once listed invented tasks without calling a tool | tool policy forbids listing tasks, goals, events or notes not returned by a tool this request; next runs 3/3 used tools |
+| Owner's real feed (2026-12-20): 22 repeating events with `WKST=SU` (Google's Sunday week start) made the whole calendar unreadable | any `WKST` day is accepted, and multi-week intervals count weeks from that day |
+| Same feed: the sync kept every repeating series first, including ones that ended months ago, so the size limit pushed out current one-off events | a series whose `UNTIL` is before the 30-day window, or that starts after it, is dropped |
+
+Still by design: one event IRIS cannot read makes the whole calendar unavailable (fail closed), so a
+wrong partial list is never shown. Each Google calendar has its own secret link; IRIS reads one.
 
 ## Verification
 
