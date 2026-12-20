@@ -130,6 +130,16 @@ def _probe_input_max_rms(audio: Any, device: int, cancel: threading.Event,
         return None
 
 
+DEFAULT_MAX_SPIKE_MS = 150
+
+
+def _max_spike_s(environment: Mapping[str, str]) -> float | None:
+    """Clap-length limit in seconds from IRIS_CLAP_MAX_SPIKE_MS (0 disables; invalid = default)."""
+    raw = str(environment.get("IRIS_CLAP_MAX_SPIKE_MS", "")).strip()
+    value = int(raw) if raw.isdigit() and int(raw) <= 2000 else DEFAULT_MAX_SPIKE_MS
+    return value / 1000 if value else None
+
+
 def _exclusive_raw_input(audio: Any, device: Mapping[str, Any]) -> bool:
     """Windows kernel-streaming (WDM-KS) inputs: raw, exclusive and unknown to the browser.
 
@@ -370,7 +380,10 @@ class NativeClapListener:
                                                 alive, self._clock, self._rms)
             if not alive():
                 return
-            detector = DoubleClapDetector()  # Exact defaults from the supplied script.
+            # Defaults from the supplied script, plus a clap-length limit: with a
+            # noise-suppressed microphone the 0.012 floor alone let syllables, taps and
+            # clicks count as claps.
+            detector = DoubleClapDetector(max_spike_s=_max_spike_s(self._environment))
             reset_epoch = -1
             last_trigger_at = -math.inf
             with _level_stream(audio, device, cancel, self._rms, self._clock,

@@ -221,6 +221,7 @@ class IRISBrain:
         )
         if self._runtime_context:
             system_prompt += "\n\n# Runtime capabilities\n" + self._runtime_context
+        system_prompt += self._clock_context()
         if working_context is not None:
             from iris.memory.working import prompt
             system_prompt += prompt(working_context)
@@ -390,6 +391,21 @@ class IRISBrain:
             specs={spec.name: spec for spec in tool_specs},
             first_names=first_names,
         )
+
+    def _clock_context(self) -> str:
+        """The real local date and time, read fresh for every message (never guessed)."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        zone = getattr(self, "_timezone", None)
+        try:
+            now = datetime.now(ZoneInfo(zone)) if zone else datetime.now().astimezone()
+        except (ZoneInfoNotFoundError, ValueError, TypeError):
+            now = datetime.now().astimezone()
+        part = "morning" if 5 <= now.hour < 12 else "afternoon" if now.hour < 17 else "evening" if now.hour < 22 else "night"
+        return ("\n\n# Current local time\n"
+                f"It is {now:%A} {now.day} {now:%B %Y}, {now:%H:%M} ({zone or now.tzname()}); it is {part}. "
+                "Use this for greetings and any date or time question. You have no other clock: "
+                "never invent a time or claim to have checked one.")
 
     def _run_tool_loop(self, text, route, messages, response, generate, *, requested_tools, specs,
                        first_names=None):

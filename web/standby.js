@@ -97,16 +97,23 @@ function parseVoiceCommand(text) {
     .replace(/[.!?]+$/,'').replace(/,?\s+please$/,'').trim();
   // Apply the same address/politeness rules to every local command. Both
   // “Iris, please …” and “Please, Iris, …” are common speech transcripts.
-  for(let count=0;count<2;count++) {
-    const withoutPrefix=normalized.replace(/^(?:(?:hey )?iris|please)(?:[,.!:]\s*|\s+)/,'').trim();
+  for(let count=0;count<4;count++) {
+    // Also a short acknowledgement before the command: “Got it. Stand by, Iris.”
+    const withoutPrefix=normalized.replace(/^(?:(?:hey )?iris|please|got it|okay|ok|alright|all right|great|perfect|cool|thanks|thank you|understood|sounds good)(?:[,.!:]\s*|\s+)/,'').trim();
     if(withoutPrefix===normalized)break;
     normalized=withoutPrefix;
+  }
+  // The name or thanks also come last: “Stand by, Iris.” / “That's all, thank you, Iris.”
+  for(let count=0;count<2;count++) {
+    const withoutSuffix=normalized.replace(/[,.!]?\s+(?:iris|thanks|thank you|please)[.!]?$/,'').trim();
+    if(withoutSuffix===normalized)break;
+    normalized=withoutSuffix;
   }
   const commands={
     mute:/^(?:mute(?: (?:audio|yourself|iris))?|(?:turn |switch )?(?:the )?(?:audio|sound) off|stop speaking|be quiet)$/,
     unmute:/^(?:unmute(?: (?:audio|yourself|iris))?|(?:turn |switch )?(?:the )?(?:audio|sound) on)$/,
     pausemic:/^(?:(?:pause|mute) (?:(?:the|my) )?(?:microphone|mic)|stop listening(?: to me)?|turn off (?:(?:the|my) )?(?:microphone|mic))$/,
-    standby:/^(?:that's all[.,]? stand by|(?:good,? )?stand by|you can stand by now|that(?:'s| is) all(?:,? (?:thanks|thank you))?|go (?:back )?to standby|end (?:the |this )?conversation)$/,
+    standby:/^(?:that's all[.,]? stand ?by|(?:(?:good|okay|ok),? )?stand ?by(?: now)?|you can stand ?by(?: now)?|that(?:'s| is) (?:all|it)(?:,? (?:thanks|thank you))?|nothing else|(?:go |return )?(?:back )?to stand ?by|go to sleep|(?:good)?bye|end (?:the |this )?conversation)$/,
     time:/^(?:what time is it(?: (?:now|right now))?|what(?:'s| is) (?:the )?(?:current )?time(?: (?:now|right now))?|tell me (?:the )?(?:current )?time|tell me what time it is)$/,
     weather:/^(?:(?:what(?:'s| is)|how(?:'s| is)) (?:the )?weather(?: like)?(?: (?:today|outside|right now))?|weather(?: update)?|(?:refresh|update) (?:the )?weather|use my (?:current )?location)$/,
     markets:/^(?:(?:stock )?market update|how(?:'s| is| are) (?:the )?(?:markets|stock market)(?: doing)?(?: today)?|(?:refresh|update) (?:the )?(?:markets|stock market))$/,

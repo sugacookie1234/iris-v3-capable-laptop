@@ -51,3 +51,17 @@ The pane blocks `getUserMedia`, so the page cannot record. Added:
 
 `tests/test_native_listen.py` (18 tests, fake audio, plus the real HTTP endpoint) and
 `tests/desktop_native_voice_check.cjs`. Full suite 1452 run, OK (4 skipped); 17 desktop checks pass.
+
+## Standby fixes from owner use (2026-12-19, evening)
+
+| Problem (owner transcript) | Cause | Fix |
+|---|---|---|
+| "Got it. Stand by, Iris." got "I'll stand by" from the model, then IRIS kept listening | The local stand-by command only matched with the name first ("Iris, stand by"); the model's spoken reply then opened the 5-second follow-up window | `parseVoiceCommand` (web/standby.js) also strips the name, thanks and short acknowledgements ("got it", "okay"…) at either end, and accepts "that's it", "nothing else", "goodbye", "go to sleep", "standby" |
+| Faint sounds woke IRIS ("No speech detected") | A clap counts above max(7x room noise, 0.012). On a noise-suppressed microphone the room noise is ~0, so two syllables, taps or clicks passed | `DoubleClapDetector(max_spike_s=0.15)` for desktop standby: a first "clap" that stays above a quarter of its own peak for over 150 ms (a syllable, cough, hum) cannot start a double clap. The second clap still fires at its onset. `IRIS_CLAP_MAX_SPIKE_MS` tunes it (0 = off); the original script tuning is unchanged by default |
+| "Good morning" and "2:14 PM" at 8:32 PM; "I was just checking the system clock" | The model was given the date once at startup and never the time, so it invented one | `IRISBrain._clock_context()` adds the real local date, time and part of day (configured `IRIS_TIMEZONE`) to every request and forbids inventing a time |
+
+Verification: `tests/test_clap_spike_length.py` (real claps still wake; two syllables, or a syllable
+then a clap, do not; the original detector does wake on two syllables), new cases in
+`tests/desktop_standby_check.cjs` (including the owner's exact "Got it. Stand by, Iris."), and
+`tests/test_clock_context.py`. Not yet confirmed by the owner in live use; the clap-length limit
+in particular is tuned on synthetic levels.

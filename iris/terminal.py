@@ -690,6 +690,7 @@ def create_brain(config: ChatConfig, *, memory_path=None) -> IRISBrain:
         ),
     )
     brain._goals_path = str(goals_configured_path(config.goals_path))
+    brain._timezone = config.timezone  # the model is given the real local time per message
     brain._chat_config = config
     brain._workflow_registry = workflow_registry
     brain._workflow_executor = workflow_executor

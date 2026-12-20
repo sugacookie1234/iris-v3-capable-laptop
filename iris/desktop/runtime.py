@@ -110,7 +110,7 @@ class DesktopRuntime:
             'Public web research is available when the user starts a request with "search the web for" '
             'or /search. It uses OpenRouter search credit and returns source links. Ordinary chat does not '
             'browse automatically. Do not claim to have searched for an ordinary chat response. '
-            'Current local date: ' + time.strftime('%Y-%m-%d')
+            'The current local date and time are supplied fresh with every message.'
         )
         self.history = []
         from iris.memory.working import WorkingContextV1

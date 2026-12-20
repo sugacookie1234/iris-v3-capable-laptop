@@ -80,6 +80,9 @@ function fixture({permission,resume}={}) {
 
   const cases={
     'Good, stand by.':'standby','Stand by.':'standby','You can stand by now.':'standby',
+    'Got it. Stand by, Iris.':'standby','Okay, thanks, Iris. Stand by.':'standby','Got it, add milk to my list.':null,'Stand by, Iris.':'standby','Iris, stand by.':'standby','Standby.':'standby',
+    "That's it, thanks.":'standby','Nothing else, thank you, Iris.':'standby','Goodbye, Iris.':'standby',
+    'Go to sleep.':'standby','Okay, stand by now.':'standby','Stand by me is a great song.':null,
     'Mute.':'mute','Hey IRIS, please turn the audio off.':'mute','Stop speaking!':'mute',
     'Unmute':'unmute','iris, audio on please.':'unmute','Start a new conversation.':'newchat',
     'show me my memories':'memories','Show tasks':'tasks','View the council review':'council',

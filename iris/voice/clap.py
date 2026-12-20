@@ -19,7 +19,19 @@ class DoubleClapDetector:
     def __init__(self, *, spike_ratio: float = 7.0, min_rms: float = 0.012,
                  min_gap_s: float = 0.05, max_gap_s: float = 0.35,
                  cooldown_s: float = 0.45, retrigger_ratio: float = 0.55,
-                 noise_floor_alpha: float = 0.992, quiet_gate_mult: float = 2.2):
+                 noise_floor_alpha: float = 0.992, quiet_gate_mult: float = 2.2,
+                 max_spike_s: float | None = None, decay_ratio: float = 0.25):
+        # max_spike_s (off by default, matching the supplied script): a clap is an impulse.
+        # A spike that stays above decay_ratio x its own peak for longer is a syllable, cough
+        # or hum and is not a clap. With it on, the double clap fires when the second spike
+        # ends (at most max_spike_s later), not at its onset.
+        if max_spike_s is not None and (not isinstance(max_spike_s, (int, float))
+                                        or not math.isfinite(max_spike_s) or max_spike_s <= 0):
+            raise ValueError("max_spike_s must be positive when set.")
+        if not 0 < decay_ratio < 1:
+            raise ValueError("decay_ratio must be between 0 and 1.")
+        self.max_spike_s = None if max_spike_s is None else float(max_spike_s)
+        self.decay_ratio = float(decay_ratio)
         values = (spike_ratio, min_rms, min_gap_s, max_gap_s, cooldown_s,
                   retrigger_ratio, noise_floor_alpha, quiet_gate_mult)
         if any(not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0
@@ -43,6 +55,10 @@ class DoubleClapDetector:
         self._last_double: float = -math.inf
         self._armed = True
         self._last_time: float | None = None
+        self._spike_start: float | None = None  # duration check (max_spike_s) state
+        self._spike_peak = 0.0
+        self._spike_is_second = False
+        self.rejected_long_spikes = 0
 
     def feed_rms(self, level: float, now: float | None = None) -> bool:
         """Feed one block level and return ``True`` exactly on a double clap."""
@@ -63,6 +79,10 @@ class DoubleClapDetector:
                 (1.0 - self.noise_floor_alpha) * level,
             )
         threshold = max(self.noise_floor * self.spike_ratio, self.min_rms)
+        if self.max_spike_s is not None and self._spike_start is not None:
+            decision = self._track_spike(level, current, threshold)
+            if decision is not None:
+                return decision
         if level < threshold * self.retrigger_ratio:
             self._armed = True
         if not self._armed or level < threshold or current - self._last_double < self.cooldown_s:
@@ -71,16 +91,41 @@ class DoubleClapDetector:
         self._armed = False
         if self._first_clap is None:
             self._first_clap = current
+            self._begin_spike(level, current, second=False)
             return False
         gap = current - self._first_clap
         if gap < self.min_gap_s:
             return False
         if gap <= self.max_gap_s:
+            self._spike_start = None
             self._first_clap = None
             self._last_double = current
             return True
         self._first_clap = current
+        self._begin_spike(level, current, second=False)
         return False
+
+    def _begin_spike(self, level: float, now: float, *, second: bool) -> None:
+        if self.max_spike_s is not None:
+            self._spike_start, self._spike_peak, self._spike_is_second = now, level, second
+
+    def _track_spike(self, level: float, now: float, threshold: float) -> bool | None:
+        """Follow the first clap's spike: a sustained sound cannot start a double clap.
+
+        Returns False when the spike was just rejected as too long, otherwise None
+        (normal processing continues). The second clap still fires at its onset.
+        """
+        self._spike_peak = max(self._spike_peak, level)
+        ended = level < max(threshold * self.retrigger_ratio, self._spike_peak * self.decay_ratio)
+        if ended:
+            self._spike_start = None
+            return None
+        if now - self._spike_start > self.max_spike_s:
+            self.rejected_long_spikes += 1
+            self._spike_start = None
+            self._first_clap = None
+            return False
+        return None
 
 
 class DoubleClapPushToTalk:
