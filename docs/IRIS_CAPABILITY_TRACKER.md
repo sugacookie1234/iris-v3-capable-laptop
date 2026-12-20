@@ -704,3 +704,15 @@ Live/manual test + device/provider: before the change, the owner's 2026-12-20 Cl
 Privacy/cost/permission impact: removes Fish Audio, OpenRouter web search and Twilio SMS from the Claude edition; original IRIS settings unchanged (new settings default to previous behaviour)
 Unresolved limitations: Windows voice is plainer than Fish; local Whisper on the Dell CPU may be slower than Fish ASR; the original IRIS still uses Fish with the saved key; Claude replies still take 2-16 s (Opus thinking, tool round trips)
 Next action: owner tries voice in the Claude edition; then speed changes (warm start, lower effort, no built-in file tools, shorter spoken replies)
+### 2026-12-20 Claude Code edition: Fish voice back on (Claude)
+
+Date: 2026-12-20
+Capability IDs: CAP-04
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Bring back the Fish voice in the Claude Code edition`)
+Status before -> after: unchanged (automated tests; owner live check pending)
+Code paths changed: `iris/claude_edition.py` (`FREE_ONLY` no longer blanks the Fish key or forces the device voice), `tests/test_claude_edition.py`, `claude-iris/README.md`
+Automated test command + count: see the commit; full suite and 17 desktop checks
+Live/manual test + device/provider: not yet run live
+Privacy/cost/permission impact: owner decision: Fish speech uses the owner's plan of 800 credits a month; recognition stays local to save credits; web search and SMS stay off. When credits run out, Fish refuses and the window speaks with the Windows voice
+Unresolved limitations: credit use per reply not measured; long replies use more credits
+Next action: owner tries voice; then speed changes

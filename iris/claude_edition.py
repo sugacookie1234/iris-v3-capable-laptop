@@ -19,14 +19,14 @@ PORT = 8767
 
 # Nothing in this edition may bill the owner. Exported values override the saved settings
 # (local_config.effective_environment), so these switch off, for this program only:
-# Fish Audio speech and recognition (free period ended), OpenRouter web search (charged per
-# search even on free models) and SMS reminders (Twilio). Speech uses the Windows voice and
-# local Whisper instead. The free OpenRouter ":free" model stays as the backup brain, and
-# Claude runs on the owner's subscription sign-in (the session strips ANTHROPIC_* keys).
+# Fish Audio recognition (local Whisper hears instead, saving the owner's monthly Fish credits
+# for the voice), OpenRouter web search (charged per search even on free models) and SMS
+# reminders (Twilio). Fish speech stays on: the owner's plan includes 800 credits a month, and
+# when they run out the window falls back to the Windows voice. The free OpenRouter ":free"
+# model stays as the backup brain, and Claude runs on the owner's subscription sign-in (the
+# session strips ANTHROPIC_* keys).
 FREE_ONLY = {
-    "IRIS_FISH_API_KEY": "",
     "IRIS_STT_PROVIDER": "local",
-    "IRIS_TTS_PROVIDER": "device",
     "IRIS_WEB_SEARCH": "false",
     "IRIS_AUTO_REMINDER_SMS": "false",
 }

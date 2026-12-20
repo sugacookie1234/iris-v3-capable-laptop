@@ -184,9 +184,9 @@ class FreeOnlyTests(unittest.TestCase):
         environ = {}
         apply_free_only(environ)
         effective = {**saved, **environ}  # local_config.effective_environment order
-        self.assertEqual(effective["IRIS_FISH_API_KEY"], "")
+        self.assertEqual(effective["IRIS_FISH_API_KEY"], "fake-key")  # Fish voice stays (owner's monthly credits)
+        self.assertNotIn("IRIS_TTS_PROVIDER", effective)
         self.assertEqual(effective["IRIS_STT_PROVIDER"], "local")
-        self.assertEqual(effective["IRIS_TTS_PROVIDER"], "device")
         self.assertEqual(effective["IRIS_WEB_SEARCH"], "false")
         self.assertEqual(effective["IRIS_AUTO_REMINDER_SMS"], "false")
         self.assertEqual(effective["IRIS_MODEL"], "synthetic:free")

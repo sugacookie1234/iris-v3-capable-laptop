@@ -35,8 +35,9 @@ with Claude Code as the brain. The original `start-iris.bat` is unchanged; both 
 - **Backup:** if Claude Code is signed out, at its usage limit, crashes or times out, IRIS's
   original free model answers and the reply starts with a notice.
 - **No paid services:** `iris/claude_edition.py` (`FREE_ONLY`) switches off, for this program only,
-  Fish Audio speech and recognition, OpenRouter web search and SMS reminders. IRIS speaks with the
-  Windows voice and hears with local Whisper (`small.en`, already in `.local/models`). The backup
+  Fish Audio recognition, OpenRouter web search and SMS reminders. IRIS hears with local Whisper
+  (`small.en`, already in `.local/models`) and speaks with the owner's Fish voice, which uses the
+  plan's 800 monthly credits; if they run out, the window uses the Windows voice. The backup
   brain is the free OpenRouter `:free` model; Claude uses the owner's subscription sign-in, never an
   API key. The original IRIS keeps its own settings.
 - **Requires:** the Claude desktop app (its bundled `claude.exe` is found automatically, including
