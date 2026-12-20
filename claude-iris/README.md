@@ -19,3 +19,25 @@ notify other attendees.
 
 Runs on your Claude subscription, so it pauses when your usage limit is reached; the desktop app
 keeps working meanwhile on its own model.
+
+## Desktop program: IRIS (Claude Code edition)
+
+`start-iris-claude.bat` opens IRIS's own window (same interface and data as the original IRIS)
+with Claude Code as the brain. The original `start-iris.bat` is unchanged; both can run at once
+(this one uses port 8767 and its own lock).
+
+- **Brain:** one long-running Claude Code process (`iris/claude_code/session.py`) started in this
+  folder, so it uses `CLAUDE.md`, IRIS's tools and Notion. It runs in restricted mode (no commands or
+  code execution) and denies any tool not on its allow-list. Default model Opus (`IRIS_CLAUDE_MODEL`).
+- **Changes:** record changes appear in the window as "Claude asks to: Create task (title: …)"
+  through a token-protected loopback approval bridge (`iris/claude_code/approvals.py`); anything
+  but Approve is a no. Notion is read-only in this version.
+- **Backup:** if Claude Code is signed out, at its usage limit, crashes or times out, IRIS's
+  original free model answers and the reply starts with a notice.
+- **Requires:** the Claude desktop app (its bundled `claude.exe` is found automatically, including
+  the packaged-app location) signed in once with `/login`.
+
+Live check 2026-12-20 (Dell, Opus): first reply ~30 s including startup, then a few seconds;
+read-only question answered from real IRIS data with tools; "Add a task" showed the approval in
+the window and, declined twice, created nothing. Voice is untested in this edition; it shares the
+original's microphone, so run only one standby at a time.

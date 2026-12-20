@@ -81,6 +81,21 @@ class IrisTools:
             })
         return tools
 
+    @staticmethod
+    def _approval(plan):
+        """Who approves a record change.
+
+        Interactive Claude Code: its per-call permission prompt already asked the owner.
+        IRIS (Claude Code edition): Claude Code runs non-interactively, so the change is shown in
+        the IRIS window through the approval bridge, and anything but an explicit yes is a no.
+        """
+        from iris.tools import Approval
+        url, token = os.environ.get("IRIS_APPROVAL_URL"), os.environ.get("IRIS_APPROVAL_TOKEN")
+        if url and token:
+            from iris.claude_code.approvals import ask_owner
+            return Approval(plan.id, ask_owner(url, token, describe_change(plan)))
+        return Approval(plan.id, True)
+
     def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         from iris.tools import Approval, AuthorityContext, RequestOrigin, ResultStatus, ToolCall
         spec = self.specs.get(name)
@@ -89,8 +104,7 @@ class IrisTools:
         result = self.executor.execute(
             ToolCall(name, arguments, RequestOrigin.USER),
             authority=AuthorityContext(explicitly_requested=_reads_only(spec), permissions=self.permissions),
-            # The MCP client's per-call permission prompt is the owner's approval.
-            approve=lambda plan: Approval(plan.id, True),
+            approve=self._approval,
         )
         if result.status == ResultStatus.FAILED:
             failure = result.failure
@@ -99,6 +113,17 @@ class IrisTools:
         payload = json.dumps({"tool": name, "receipt": result.receipt_id, "result": result.value},
                              ensure_ascii=False, default=str)
         return _text_result(DATA_NOTICE + "\n" + payload)
+
+
+_ACTIONS = {"tasks_create": "Create task", "tasks_complete": "Complete task", "tasks_delete": "Delete task",
+            "goals_create": "Create goal", "goals_update": "Update goal", "goals_complete": "Complete goal"}
+
+
+def describe_change(plan) -> str:
+    """One line the owner can judge, e.g. "Create task (title: 'Call the bank')"."""
+    details = ", ".join(f"{key}: {value!r}" for key, value in plan.arguments if value not in (None, ""))
+    action = _ACTIONS.get(plan.spec.name, plan.spec.name)
+    return f"{action} ({details})" if details else action
 
 
 def _text_result(text: str, *, error: bool = False) -> dict[str, Any]:

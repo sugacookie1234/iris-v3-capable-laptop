@@ -1,0 +1,91 @@
+"""IRIS (Claude Code edition): the same IRIS window and data, with Claude Code as the brain.
+
+Separate from the original program: its own launcher (start-iris-claude.bat), port (8767) and
+single-instance lock, so both can run side by side. The original IRIS is unchanged.
+
+  .venv\\Scripts\\pythonw.exe -m iris.claude_edition            (desktop window)
+  .venv\\Scripts\\python.exe  -m iris.claude_edition --browser  (Chrome)
+"""
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+
+from iris.claude_code.locate import find_claude
+
+ROOT = Path(__file__).resolve().parents[1]
+PORT = 8767
+
+
+def build_runtime(model: str):
+    """IRIS's normal runtime on the shared data, answering through Claude Code."""
+    from iris.claude_code.approvals import ApprovalBridge
+    from iris.claude_code.brain import ClaudeBrain
+    from iris.claude_code.session import ClaudeCodeSession
+    from iris.desktop.runtime import DesktopRuntime
+
+    exe = find_claude()
+    if not exe:
+        raise RuntimeError("Claude Code was not found. Install or update the Claude desktop app.")
+    runtime = DesktopRuntime()
+    bridge = ApprovalBridge(lambda summary: runtime.approve(summary))
+    environment = dict(os.environ, **bridge.environment())
+    runtime.brain = ClaudeBrain(runtime.brain, ClaudeCodeSession(exe, model=model, env=environment))
+    runtime.brain._runtime_context = (
+        runtime.brain._runtime_context
+        + " This is the Claude Code edition of IRIS: Claude answers through Claude Code with IRIS's "
+          "tools and Notion (read-only). Record changes are confirmed in this window.")
+    original_close = runtime.close
+
+    def close():
+        runtime.brain.close()
+        bridge.close()
+        original_close()
+    runtime.close = close
+    return runtime
+
+
+def main(argv=None) -> int:
+    from iris.local_temp import keep_temp_local
+    keep_temp_local()
+    parser = argparse.ArgumentParser(description="IRIS with Claude Code as the brain.")
+    parser.add_argument("--browser", action="store_true", help="Open in Google Chrome instead of a window.")
+    parser.add_argument("--model", default=os.environ.get("IRIS_CLAUDE_MODEL", "opus"),
+                        help="Claude model alias (opus, sonnet, haiku).")
+    parser.add_argument("--port", type=int, default=PORT)
+    args = parser.parse_args(argv)
+    from iris.desktop.instance import AlreadyRunning, instance_guard
+    try:
+        # A separate lock from the original IRIS, which locks the repository root.
+        with instance_guard(ROOT / "claude-iris"):
+            runtime = build_runtime(args.model)
+            if args.browser:
+                return _browser(runtime, args.port)
+            import webview
+            from iris.desktop.app import run_window
+            run_window(webview, runtime, args.port)
+    except AlreadyRunning:
+        print("IRIS (Claude Code edition) is already running.")
+    return 0
+
+
+def _browser(runtime, port) -> int:
+    import threading
+    from iris.desktop.server import DesktopServer, open_browser
+    server = DesktopServer(("127.0.0.1", port), runtime)
+    print(f"IRIS (Claude Code edition) is ready at http://127.0.0.1:{port}", flush=True)
+    threading.Timer(0.5, open_browser, args=(server.bootstrap_url(),)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    from iris.local_temp import persistent_caches
+    persistent_caches()
+    raise SystemExit(main())

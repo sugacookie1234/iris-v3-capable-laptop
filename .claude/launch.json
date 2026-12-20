@@ -9,6 +9,15 @@
         "import os; os.environ['IRIS_FISH_API_KEY'] = ''; os.environ['IRIS_STT_PROVIDER'] = 'local'; from iris.local_temp import persistent_caches; persistent_caches(); import iris.desktop.server as s; s.open_browser = lambda url: print('IRIS pairing link: ' + url, flush=True); raise SystemExit(s.main([]))"
       ],
       "port": 8766
+    },
+    {
+      "name": "iris-claude",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-c",
+        "import os; os.environ['IRIS_FISH_API_KEY'] = ''; os.environ['IRIS_STT_PROVIDER'] = 'local'; from iris.local_temp import persistent_caches; persistent_caches(); import iris.desktop.server as s; s.open_browser = lambda url: print('IRIS pairing link: ' + url, flush=True); from iris.claude_edition import main; raise SystemExit(main(['--browser']))"
+      ],
+      "port": 8767
     }
   ]
 }
