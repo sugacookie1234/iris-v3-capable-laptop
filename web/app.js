@@ -13,13 +13,19 @@ const pendingJobs=new Set();
 let experiencePanelView=false,experienceItems=[],experienceLoad=null,experienceError='';
 const pendingExperiences=new Set();
 const detector=new DoubleClapDetector();
-const recordedInput=typeof MediaRecorder!=='undefined'&&navigator.mediaDevices?new RecordedVoiceInput({
+const voiceCallbacks={
   onState:value=>{listening=value!=='idle';setState(value);},
   onBackend:speech=>{if(status)status.speech=speech;renderSpeechStatus();if(speech.fallback)toast(speech.fallback);},
   onText:text=>{const approvalId=recordingApprovalId;recordingApprovalId=null;return send(text,{spoken:true,approvalId});},
   onSilence:()=>{followUpListening=false;recordingApprovalId=null;setState('idle');},
   onError:message=>{cancelFollowUp();toast(message);addLine('IRIS',message);}
-}):null;
+};
+let recordedInput=typeof MediaRecorder!=='undefined'&&navigator.mediaDevices?new RecordedVoiceInput(voiceCallbacks):null;
+// When this page may not open the microphone (e.g. an embedded browser pane), IRIS records natively.
+function useNativeInput(){
+  if(recordedInput?.native||typeof NativeVoiceInput==='undefined')return Boolean(recordedInput?.native);
+  recordedInput?.cancel();recordedInput=new NativeVoiceInput(voiceCallbacks);return true;
+}
 async function api(path,data,signal){
   const options=data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-IRIS-Request':'1'},body:JSON.stringify(data)};
   const controller=path==='/api/clap'||path==='/api/jobs'?new AbortController():null;
@@ -134,8 +140,11 @@ async function activate(){
     if(version!==activationVersion||disposed||micPaused)return;
     // Grant the request recorder permission before local Python standby starts.
     // Stop this temporary stream immediately; only the native listener stays open.
-    if(!recordedInput)throw new Error('Microphone recording is unavailable. Update IRIS with setup.bat or use Google Chrome.');
-    if(!monitor.active){const stream=await navigator.mediaDevices.getUserMedia({audio:true});stream.getTracks().forEach(track=>track.stop());}
+    if(!recordedInput&&!useNativeInput())throw new Error('Microphone recording is unavailable. Update IRIS with setup.bat or use Google Chrome.');
+    if(!monitor.active&&!recordedInput.native){
+      try{const stream=await navigator.mediaDevices.getUserMedia({audio:true});stream.getTracks().forEach(track=>track.stop());}
+      catch(error){if(!useNativeInput())throw error;toast('This window cannot use the microphone, so IRIS will listen directly.');}
+    }
     if(version!==activationVersion||disposed||micPaused)return;
     const started=await monitor.start();if(version!==activationVersion||disposed||micPaused)return;
     if(started){activated=true;saveStandby('enabled');$('wake').hidden=true;$('muteBtn').textContent='Pause mic';$('muteBtn').setAttribute('aria-pressed','false');setState('idle');}
@@ -239,7 +248,7 @@ async function send(text,context={}){
 }
 function startListening(timed=false,followUp=false){
   if(disposed||(busy&&!pendingId)||listening||micPaused)return;
-  if(!recordedInput){toast('This interface cannot record microphone audio. Update IRIS with setup.bat or try Google Chrome.');return;}
+  if(!recordedInput&&!useNativeInput()){toast('This interface cannot record microphone audio. Update IRIS with setup.bat or try Google Chrome.');return;}
   cancelFollowUp();followUpListening=followUp;
   recordingApprovalId=pendingId;stopSpeaking();recordedInput.start(30000,monitor?.device||null,{autoStop:timed,initialSilenceMs:followUp?5000:6000});
 }

@@ -94,6 +94,13 @@ def _recognize(model, audio, language):
         condition_on_previous_text=False, no_speech_threshold=0.6)
     pieces = []
     for segment in segments:
+        if os.environ.get('IRIS_VOICE_DIAGNOSTICS') == '1':
+            # Numbers only, never words: why a decode was kept or rejected.
+            print('IRIS whisper segment:', {'chars': len(segment.text.strip()),
+                  'no_speech_prob': round(getattr(segment, 'no_speech_prob', -1), 3),
+                  'avg_logprob': round(getattr(segment, 'avg_logprob', 0), 3),
+                  'compression_ratio': round(getattr(segment, 'compression_ratio', 0), 2),
+                  'kept': bool(segment.text.strip()) and confident_segment(segment)}, flush=True)
         if segment.text.strip() and not confident_segment(segment):
             # Reject the whole turn, not a fragment that could change its meaning
             # (for example by dropping an uncertain 'do not'). Consume the iterator

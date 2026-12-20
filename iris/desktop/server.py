@@ -63,6 +63,10 @@ class DesktopServer(ThreadingHTTPServer):
         self._visual_cookie = None
         self._auth_failures = []
         self.clap_listener = NativeClapListener()
+        # Server-side microphone for pages that cannot record (e.g. an embedded browser pane);
+        # it borrows the standby stream when standby already holds the microphone.
+        from iris.desktop.native_listen import NativeListener
+        self.native_listener = NativeListener(standby=self.clap_listener)
         super().__init__(address, Handler)
         self._owns_runtime = True
         if hasattr(runtime, 'start_background'):
@@ -409,7 +413,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized(write=True):
             return self._post_dispatch()
         path = urlsplit(self.path).path
-        group = {'/api/chat':'chat', '/api/transcribe':'transcribe',
+        group = {'/api/chat':'chat', '/api/transcribe':'transcribe', '/api/listen':'transcribe',
                  '/api/jobs/start':'jobs', '/api/jobs/resume':'jobs'}.get(path)
         if path.startswith(('/api/business/', '/api/experiences/', '/api/notes/')):
             group = 'database'
@@ -421,6 +425,43 @@ class Handler(BaseHTTPRequestHandler):
                 self._post_dispatch()
         except (UsageLimitError, ProviderLimitError) as exc:
             self._json(429, {'error': str(exc)})
+
+    def _native_listen(self, app, value):
+        """Record with IRIS's own microphone access, then reuse the normal transcription."""
+        from iris.desktop.native_listen import ListenBusy
+        device = value.get('device')
+        initial = value.get('initial_silence_ms', 6000)
+        maximum = value.get('max_ms', 30000)
+        if (device is not None and (not isinstance(device, str) or len(device) > 200)
+                or type(initial) is not int or not 1000 <= initial <= 30000
+                or type(maximum) is not int or not 1000 <= maximum <= 30000
+                or type(value.get('auto_stop', True)) is not bool):
+            raise ValueError('Invalid listening request.')
+        try:
+            status, audio = self.server.native_listener.listen(
+                device=device, auto_stop=value.get('auto_stop', True),
+                initial_silence_ms=initial, max_ms=maximum)
+        except ListenBusy as exc:
+            self._json(409, {'error': str(exc)})
+            return
+        except Exception as exc:  # sounddevice.PortAudioError is not an OSError
+            import sys
+            import traceback
+            traceback.print_exc(file=sys.stderr)
+            detail = ' '.join(str(exc).split())[:160]
+            self._json(503, {'error': 'IRIS could not record from the microphone: '
+                             + type(exc).__name__ + (': ' + detail if detail else '') + '.'})
+            return
+        capture = getattr(self.server.native_listener, 'last_capture', None)
+        if status != 'speech':
+            print('IRIS listen:', status, capture, flush=True)
+            self._json(200, {'status': status})
+            return
+        text = transcribe(app.settings, audio, 'audio/wav')
+        speech = speech_status(app.settings)
+        print('IRIS listen: speech', capture, 'transcript chars:', len(text),
+              'engine:', speech.get('engine'), flush=True)
+        self._json(200, {'status': 'speech', 'text': text, 'speech': speech})
 
     def _post_dispatch(self):
         lengths = self.headers.get_all('Content-Length', [])
@@ -523,6 +564,14 @@ class Handler(BaseHTTPRequestHandler):
                 text = normalize_tts_text(text)
                 token = app.issue_audio(text) if text else None
                 self._json(200, {'url': '/api/audio/' + token if token else None, 'fallback_text': text})
+            elif path == '/api/listen':
+                self._native_listen(app, value)
+            elif path == '/api/listen/stop':
+                self.server.native_listener.stop()
+                self._json(200, {'ok': True})
+            elif path == '/api/listen/cancel':
+                self.server.native_listener.cancel()
+                self._json(200, {'ok': True})
             else:
                 self._json(404, {'error': 'Not found.'})
         except ProviderLimitError as exc:

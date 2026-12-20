@@ -185,4 +185,46 @@ class RecordedVoiceInput {
     this.onState('idle');
   }
 }
-if(typeof module!=='undefined')module.exports={RecordedVoiceInput,encodeWav,resolveInputDevice,SpeechEndpoint,VoiceActivityMonitor};
+// Same contract as RecordedVoiceInput, but IRIS records with its own microphone
+// access (POST /api/listen). Used when the page itself may not open the microphone,
+// such as an embedded browser pane. Silence is discarded server-side without upload.
+class NativeVoiceInput {
+  constructor({onState,onText,onError,onBackend=()=>{},onSilence=()=>{},request=(...args)=>globalThis.fetch(...args)}) {
+    Object.assign(this,{onState,onText,onError,onBackend,onSilence,request});
+    this.version=0;this.active=false;this.native=true;
+  }
+  post(path,body={}) {
+    return this.request(path,{method:'POST',headers:{'Content-Type':'application/json','X-IRIS-Request':'1'},body:JSON.stringify(body)});
+  }
+  async start(duration=30000,nativeDeviceName=null,options={}) {
+    if(this.active)return;
+    const version=++this.version;this.active=true;this.onState('listening');
+    try {
+      const response=await this.post('/api/listen',{device:nativeDeviceName||null,auto_stop:Boolean(options.autoStop),
+        initial_silence_ms:Math.max(1000,Math.min(options.initialSilenceMs||6000,30000)),
+        max_ms:Math.max(1000,Math.min(duration,30000))});
+      const result=await response.json().catch(()=>({}));
+      if(version!==this.version)return;
+      this.active=false;
+      if(!response.ok)throw new Error(result.error||'Listening failed.');
+      this.onState('idle');
+      if(result.status==='cancelled')return;
+      if(result.speech)this.onBackend(result.speech);
+      if(result.status==='speech'&&result.text&&result.text.trim())await this.onText(result.text.trim());
+      else if(options.autoStop)this.onSilence();
+      else this.onError('No speech detected. Check your microphone and try again.');
+    }catch(error){
+      if(version===this.version){this.active=false;this.onState('idle');this.onError(error.message);}
+    }
+  }
+  stop() {
+    if(!this.active)return;
+    this.onState('Transcribing');this.post('/api/listen/stop').catch(()=>{});
+  }
+  cancel() {
+    const wasActive=this.active;this.version++;this.active=false;
+    if(wasActive)this.post('/api/listen/cancel').catch(()=>{});
+    this.onState('idle');
+  }
+}
+if(typeof module!=='undefined')module.exports={RecordedVoiceInput,NativeVoiceInput,encodeWav,resolveInputDevice,SpeechEndpoint,VoiceActivityMonitor};

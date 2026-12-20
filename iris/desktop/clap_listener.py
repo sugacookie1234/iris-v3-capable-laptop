@@ -59,13 +59,25 @@ def rms_mono(block: Any) -> float:
 
 @contextmanager
 def _level_stream(audio: Any, device: int, cancel: threading.Event,
-                  rms: Callable[[Any], float], clock: Callable[[], float]):
-    """Keep at most four levels, never raw audio, across the callback boundary."""
+                  rms: Callable[[Any], float], clock: Callable[[], float],
+                  tap: Callable[[], Callable[[Any], None] | None] = lambda: None):
+    """Keep at most four levels, never raw audio, across the callback boundary.
+
+    ``tap`` returns a receiver only while the owner has explicitly started one spoken
+    request (NativeListener); that receiver gets the same blocks. Clap detection
+    itself still sees levels only.
+    """
     levels: queue.Queue[tuple[float, float | None]] = queue.Queue(maxsize=4)
 
     def callback(data, _frames, _timing, status):
         if cancel.is_set():
             return
+        receiver = tap()
+        if receiver is not None:
+            try:
+                receiver(data)
+            except Exception:
+                pass
         try:
             level = None if getattr(status, "input_overflow", False) else rms(data)
         except Exception:
@@ -212,6 +224,32 @@ class NativeClapListener:
         self._sequence = 0
         self._error: str | None = None
         self._device: str | None = None
+        self._audio_tap: Callable[[Any], None] | None = None
+
+    def capturing(self) -> str | None:
+        """The device name while the standby stream is open, else None."""
+        with self._lock:
+            return self._device if self._active else None
+
+    def borrow_audio(self, receiver: Callable[[Any], None]) -> Callable[[], None]:
+        """Share the open standby stream with one spoken request; returns the release function.
+
+        Windows kernel-streaming inputs are exclusive, so a second stream cannot open while
+        standby holds the microphone. Only one borrower at a time; raw audio reaches it only
+        while borrowed.
+        """
+        with self._lock:
+            if not self._active:
+                raise RuntimeError("Standby is not listening.")
+            if self._audio_tap is not None:
+                raise RuntimeError("The standby microphone is already shared.")
+            self._audio_tap = receiver
+
+        def release() -> None:
+            with self._lock:
+                if self._audio_tap is receiver:
+                    self._audio_tap = None
+        return release
 
     @staticmethod
     def _validate_owner(owner: str) -> None:
@@ -231,6 +269,7 @@ class NativeClapListener:
         self._active = self._starting = self._busy = False
         self._awaiting_busy = self._ack_busy = False
         self._device = self._error = None
+        self._audio_tap = None
         self._reset_epoch += 1
 
     def _expire_locked(self) -> None:
@@ -319,7 +358,8 @@ class NativeClapListener:
             detector = DoubleClapDetector()  # Exact defaults from the supplied script.
             reset_epoch = -1
             last_trigger_at = -math.inf
-            with _level_stream(audio, device, cancel, self._rms, self._clock) as levels:
+            with _level_stream(audio, device, cancel, self._rms, self._clock,
+                               tap=lambda: self._audio_tap) as levels:
                 with self._lock:
                     if generation != self._generation or cancel.is_set():
                         return
