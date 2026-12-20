@@ -1027,7 +1027,8 @@ class DesktopRuntime:
                 ) + ('' if enabled else self.autonomy.context(text))
             else:
                 self.brain._runtime_context = self._base_context + ' Local task and goal writes ask for confirmation. Automatic organization is paused.'
-            query = search_query(text) if mode == 'auto' else None
+            web_on = str(self.settings.get('IRIS_WEB_SEARCH', 'true')).lower() != 'false'
+            query = search_query(text) if mode == 'auto' and web_on else None
             if query is not None:
                 capture = False
                 answer = research(self.config, query)

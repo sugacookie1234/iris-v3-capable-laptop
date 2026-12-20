@@ -327,7 +327,7 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = app.settings
                 self._json(200, {'name': 'IRIS', 'brain': True, 'voice': bool(cfg.get('IRIS_FISH_API_KEY')),
                     'desktop_window': self.server.desktop_window,
-                    'web_search': web_available(app.config),
+                    'web_search': web_available(app.config) and str(cfg.get('IRIS_WEB_SEARCH', 'true')).lower() != 'false',
                     'clap': {'engine': 'sounddevice', 'sample_rate': SAMPLE_RATE, 'block_ms': BLOCK_MS},
                     'speech': speech_status(cfg),
                     'model': app.config.model, 'voice_id': cfg.get('IRIS_FISH_VOICE_ID', ''),
@@ -562,7 +562,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(text, str) or not text.strip() or len(text) > 12000:
                     raise ValueError('Invalid speech text.')
                 text = normalize_tts_text(text)
-                token = app.issue_audio(text) if text else None
+                # IRIS_TTS_PROVIDER=device: no Fish request at all; the window speaks fallback_text.
+                device_only = str(app.settings.get('IRIS_TTS_PROVIDER', '')).lower() == 'device'
+                token = app.issue_audio(text) if text and not device_only else None
                 self._json(200, {'url': '/api/audio/' + token if token else None, 'fallback_text': text})
             elif path == '/api/listen':
                 self._native_listen(app, value)

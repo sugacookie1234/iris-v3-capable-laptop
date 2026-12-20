@@ -166,12 +166,13 @@ async function speak(text){
   try{const ticket=await api('/api/voice',{text});if(token!==speechToken||muted)return;
     fallbackText=typeof ticket.fallback_text==='string'?ticket.fallback_text:null;
     if(fallbackText!==null&&!fallbackText.trim())return;
+    if(!ticket.url)throw Object.assign(new Error('Using the device voice.'),{deviceVoice:true});
     initAudio();if(audioCtx.state==='suspended')await audioCtx.resume();
     if(token!==speechToken||muted||disposed)return;
     await new Promise((resolve,reject)=>{let complete;const clean=()=>{if(speechDone!==complete)return;voice.onended=null;voice.onerror=null;voice.onplaying=null;speechDone=null;};
       complete=()=>{clean();resolve();};speechDone=complete;voice.onended=complete;voice.onerror=()=>{clean();reject(new Error('Fish Audio is unavailable; trying the device voice.'));};
       voice.onplaying=()=>{if(token===speechToken)setState('speaking');};voice.src=ticket.url;voice.play().catch(error=>{clean();reject(error);});});
-  }catch(error){if(token!==speechToken||muted)return;toast(error.message);
+  }catch(error){if(token!==speechToken||muted)return;if(!error.deviceVoice)toast(error.message);
     if(fallbackText!==null&&typeof window.speechSynthesis?.speak==='function'&&typeof window.SpeechSynthesisUtterance==='function')await new Promise(resolve=>{const utterance=new window.SpeechSynthesisUtterance(fallbackText);setState('speaking');speechDone=resolve;utterance.onend=resolve;utterance.onerror=resolve;window.speechSynthesis.speak(utterance);});
   }finally{if(token===speechToken){speechDone=null;setState('idle');detector.reset();}}
 }

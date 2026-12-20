@@ -66,6 +66,27 @@ class DeliveryTests(unittest.TestCase):
                 FishAudioSynthesizer(audio_sink=lambda audio: None).speak('values[1, 2, 3]')
         generate.assert_not_called()
 
+    def test_device_voice_setting_issues_no_fish_ticket(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = DesktopRuntime(settings={'IRIS_MODEL': 'synthetic', 'IRIS_PROVIDER_URL': 'http://127.0.0.1:9',
+                'IRIS_AUTO_ORGANIZE_ENABLED': 'false', 'IRIS_TTS_PROVIDER': 'device',
+                'IRIS_FISH_API_KEY': 'fake-key'}, data_dir=Path(directory), brain=FakeBrain())
+            server = DesktopServer(('127.0.0.1', 0), runtime)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            connection = http.client.HTTPConnection(*server.server_address, timeout=3)
+            try:
+                headers = {'Cookie': 'iris_session=' + server.session, 'X-IRIS-Request': '1',
+                           'Content-Type': 'application/json'}
+                connection.request('POST', '/api/voice', json.dumps({'text': 'Hello IRIS.'}), headers)
+                ticket = json.loads(connection.getresponse().read())
+                self.assertIsNone(ticket['url'])
+                self.assertEqual(ticket['fallback_text'], 'Hello Iris.')
+                self.assertEqual(runtime.audio_tickets, {})
+            finally:
+                connection.close()
+                server.shutdown()
+                server.server_close()
+
     def test_voice_ticket_supplies_clean_device_fallback_and_skips_empty_audio(self):
         with tempfile.TemporaryDirectory() as directory:
             runtime = DesktopRuntime(settings={'IRIS_MODEL': 'synthetic', 'IRIS_PROVIDER_URL': 'http://127.0.0.1:9',

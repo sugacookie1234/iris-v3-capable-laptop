@@ -115,6 +115,19 @@ class WebResearchTests(unittest.TestCase):
                 self.assertEqual(len(app.history), count)
                 self.assertFalse(app.turn_lock.locked())
 
+    def test_web_search_switched_off_never_calls_research(self):
+        from tests.test_desktop import FakeBrain
+        with tempfile.TemporaryDirectory() as folder:
+            brain = FakeBrain()
+            app = DesktopRuntime(settings={'IRIS_PROVIDER_URL': 'https://openrouter.ai/api/v1',
+                'IRIS_API_KEY': 'fake-secret', 'IRIS_MODEL': 'synthetic', 'IRIS_WEB_SEARCH': 'false',
+                'IRIS_AUTO_ORGANIZE_ENABLED': 'false'}, data_dir=folder, brain=brain)
+            with patch('iris.desktop.runtime.research') as run:
+                result = app.chat('Search the web for a public question')
+            run.assert_not_called()
+            self.assertNotEqual(result['route'], 'WEB')
+            self.assertEqual(len(brain.calls), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -104,6 +104,12 @@ function app({recording=true,desktop=false,nativeWindow=desktop,microphonePermis
   cleanVoice.responses['/api/voice']={url:null,fallback_text:''};
   await cleanVoice.run('speak("[sighing]")');
   assert.equal(cleanVoice.window.spoken.length,1,'Cue-only output must stay silent');
+  cleanVoice.run('window.toasts=[];toast=message=>window.toasts.push(message);voice.play=()=>{throw new Error("Fish must not be requested");};');
+  cleanVoice.responses['/api/voice']={url:null,fallback_text:'Device only.'};
+  await cleanVoice.run('speak("Device only.")');
+  assert.equal(cleanVoice.window.spoken.at(-1),'Device only.','Device-voice setting must speak with the Windows voice');
+  assert.equal(cleanVoice.window.toasts.length,0,'Device-voice setting must not show a Fish error');
+  cleanVoice.window.spoken.pop();
   cleanVoice.responses['/api/voice']=()=>{throw new Error('Synthetic ticket failure');};
   await cleanVoice.run('speak("[sigh] unsafe fallback")');
   assert.equal(cleanVoice.window.spoken.length,1,'Missing cleaned text must not resurrect raw acting cues');

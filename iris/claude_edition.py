@@ -17,6 +17,24 @@ from iris.claude_code.locate import find_claude
 ROOT = Path(__file__).resolve().parents[1]
 PORT = 8767
 
+# Nothing in this edition may bill the owner. Exported values override the saved settings
+# (local_config.effective_environment), so these switch off, for this program only:
+# Fish Audio speech and recognition (free period ended), OpenRouter web search (charged per
+# search even on free models) and SMS reminders (Twilio). Speech uses the Windows voice and
+# local Whisper instead. The free OpenRouter ":free" model stays as the backup brain, and
+# Claude runs on the owner's subscription sign-in (the session strips ANTHROPIC_* keys).
+FREE_ONLY = {
+    "IRIS_FISH_API_KEY": "",
+    "IRIS_STT_PROVIDER": "local",
+    "IRIS_TTS_PROVIDER": "device",
+    "IRIS_WEB_SEARCH": "false",
+    "IRIS_AUTO_REMINDER_SMS": "false",
+}
+
+
+def apply_free_only(environ=os.environ) -> None:
+    environ.update(FREE_ONLY)
+
 
 def build_runtime(model: str):
     """IRIS's normal runtime on the shared data, answering through Claude Code."""
@@ -49,6 +67,7 @@ def build_runtime(model: str):
 def main(argv=None) -> int:
     from iris.local_temp import keep_temp_local
     keep_temp_local()
+    apply_free_only()
     parser = argparse.ArgumentParser(description="IRIS with Claude Code as the brain.")
     parser.add_argument("--browser", action="store_true", help="Open in Google Chrome instead of a window.")
     parser.add_argument("--model", default=os.environ.get("IRIS_CLAUDE_MODEL", "opus"),

@@ -691,3 +691,16 @@ Live/manual test + device/provider: Dell; OpenRouter free model; synthetic calen
 Privacy/cost/permission impact: owner-supplied private link stored encrypted (DPAPI), never logged; local copy drops descriptions, attendees and links; read-only; no paid service
 Unresolved limitations: requires the owner to paste the link; one calendar only; no writes (by design)
 Next action: owner sets the link with `python -m iris.calendar_sync --set-link`; then Gmail (read/draft) or finances. See [CALENDAR.md](CALENDAR.md)
+
+### 2026-12-20 Claude Code edition: free services only (Claude)
+
+Date: 2026-12-20
+Capability IDs: CAP-04
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Keep the Claude Code edition on free services only`)
+Status before -> after: unchanged (automated tests; owner live check pending)
+Code paths changed: `iris/claude_edition.py` (`FREE_ONLY` overrides), `iris/desktop/runtime.py` (`IRIS_WEB_SEARCH`), `iris/desktop/server.py` (`IRIS_TTS_PROVIDER=device`, status flag), `web/app.js` (device voice without a Fish error), `claude-iris/CLAUDE.md` (never offer permission changes; nothing that costs money), `claude-iris/README.md`
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1514 run, OK (4 skipped); 17 desktop checks pass
+Live/manual test + device/provider: before the change, the owner's 2026-12-20 Claude-edition voice session made Fish ASR and TTS requests on every turn (provider usage log); Fish's free period reportedly ended 30 Nov 2026. Not yet re-run live after the change
+Privacy/cost/permission impact: removes Fish Audio, OpenRouter web search and Twilio SMS from the Claude edition; original IRIS settings unchanged (new settings default to previous behaviour)
+Unresolved limitations: Windows voice is plainer than Fish; local Whisper on the Dell CPU may be slower than Fish ASR; the original IRIS still uses Fish with the saved key; Claude replies still take 2-16 s (Opus thinking, tool round trips)
+Next action: owner tries voice in the Claude edition; then speed changes (warm start, lower effort, no built-in file tools, shorter spoken replies)

@@ -176,6 +176,23 @@ class ApprovalBridgeTests(unittest.TestCase):
             self.assertTrue(IrisTools._approval(Plan).approved)  # interactive Claude Code asks itself
 
 
+class FreeOnlyTests(unittest.TestCase):
+    def test_paid_services_are_switched_off_over_saved_settings(self):
+        from iris.claude_edition import FREE_ONLY, apply_free_only
+        saved = {"IRIS_FISH_API_KEY": "fake-key", "IRIS_STT_PROVIDER": "fish",
+                 "IRIS_AUTO_REMINDER_SMS": "true", "IRIS_MODEL": "synthetic:free"}
+        environ = {}
+        apply_free_only(environ)
+        effective = {**saved, **environ}  # local_config.effective_environment order
+        self.assertEqual(effective["IRIS_FISH_API_KEY"], "")
+        self.assertEqual(effective["IRIS_STT_PROVIDER"], "local")
+        self.assertEqual(effective["IRIS_TTS_PROVIDER"], "device")
+        self.assertEqual(effective["IRIS_WEB_SEARCH"], "false")
+        self.assertEqual(effective["IRIS_AUTO_REMINDER_SMS"], "false")
+        self.assertEqual(effective["IRIS_MODEL"], "synthetic:free")
+        self.assertEqual(set(environ), set(FREE_ONLY))
+
+
 class LocateTests(unittest.TestCase):
     def test_finds_the_newest_packaged_copy(self):
         with tempfile.TemporaryDirectory() as tmp:
