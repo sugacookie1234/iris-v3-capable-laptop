@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import threading
 
 from iris.claude_code.locate import find_claude
 
@@ -49,7 +50,14 @@ def build_runtime(model: str):
     runtime = DesktopRuntime()
     bridge = ApprovalBridge(lambda summary: runtime.approve(summary))
     environment = dict(os.environ, **bridge.environment())
-    runtime.brain = ClaudeBrain(runtime.brain, ClaudeCodeSession(exe, model=model, env=environment))
+    # Speed (measured 2026-12-20, scripts/claude_speed_check.py): low effort and no Claude Code
+    # built-in tools (IRIS and Notion tools then load directly, without a ToolSearch step) cut a
+    # Notion calendar question from 12.0 s to 8.8 s and a tasks question from 7.3 s to 3.7 s.
+    session = ClaudeCodeSession(exe, model=model, env=environment,
+                                effort=os.environ.get("IRIS_CLAUDE_EFFORT", "low") or None,
+                                builtin_tools="")
+    runtime.brain = ClaudeBrain(runtime.brain, session)
+    threading.Thread(target=session.warm, name="claude-warm-up", daemon=True).start()
     runtime.brain._runtime_context = (
         runtime.brain._runtime_context
         + " This is the Claude Code edition of IRIS: Claude answers through Claude Code with IRIS's "

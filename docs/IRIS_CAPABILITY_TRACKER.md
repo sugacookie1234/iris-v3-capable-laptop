@@ -716,3 +716,15 @@ Live/manual test + device/provider: not yet run live
 Privacy/cost/permission impact: owner decision: Fish speech uses the owner's plan of 800 credits a month; recognition stays local to save credits; web search and SMS stay off. When credits run out, Fish refuses and the window speaks with the Windows voice
 Unresolved limitations: credit use per reply not measured; long replies use more credits
 Next action: owner tries voice; then speed changes
+### 2026-12-20 Claude Code edition: faster replies (Claude)
+
+Date: 2026-12-20
+Capability IDs: CAP-04
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Speed up the Claude Code edition`)
+Status before -> after: unchanged (automated tests plus a live timing run; owner check pending)
+Code paths changed: `iris/claude_code/session.py` (`--effort`, `--tools`, `warm()`), `iris/claude_edition.py` (low effort, no built-in tools, background warm-up), `claude-iris/CLAUDE.md` (short spoken replies), `scripts/claude_speed_check.py` (new), `tests/test_claude_edition.py`
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1517 run, 1 failure in `test_workflows` under load that passed twice on re-run; 17 desktop checks pass
+Live/manual test + device/provider: Dell; Claude Code 2.1.325 on the owner's subscription; owner's real data, read-only questions. Opus default -> Opus low effort, no built-in tools, warm-up: first reply 26.9 s -> 2.7 s, tasks and goals 7.3 s -> 5.0 s (3.7 s in another run), Notion calendar 12.0 s -> 8.6 s, short reply 2.2 s -> 2.0 s. Sonnet low was similar (7.7 s Notion), so Opus stays
+Privacy/cost/permission impact: warm-up uses one small message of the owner's Claude subscription per launch; no new permissions (built-in tools removed, allow-list unchanged)
+Unresolved limitations: Notion lookups are still the slowest (large results); speech starts only after the whole reply; short-reply rule not yet checked by the owner
+Next action: owner tries it; possible next step is speaking the first sentence while Claude is still writing

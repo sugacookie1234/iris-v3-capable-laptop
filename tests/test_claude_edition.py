@@ -91,6 +91,25 @@ class SessionTests(unittest.TestCase):
             self.assertIn(flag, args)
         self.assertNotIn("mcp__notion__notion-calendar-create-events", args)
         self.assertTrue(set(CHANGE_TOOLS) <= set(args))
+        self.assertNotIn("--effort", args)
+        self.assertNotIn("--tools", args)
+
+    def test_speed_options_set_effort_and_remove_builtin_tools(self):
+        args = command("claude.exe", "opus", Path("D:/x/claude-iris"), effort="low", builtin_tools="")
+        self.assertEqual(args[args.index("--effort") + 1], "low")
+        self.assertEqual(args[args.index("--tools") + 1], "")
+        self.assertIn("--restricted", args)
+
+    def test_warm_up_answers_a_hidden_message_and_keeps_the_process(self):
+        session, made = self.session([answer("Ready."), answer("Hello, sir.")])
+        session.warm()
+        self.assertEqual(made[0].sent[0]["message"]["content"], ClaudeCodeSession.WARM_UP)
+        self.assertEqual(session.ask("hi").text, "Hello, sir.")
+        self.assertEqual(len(made), 1)
+
+    def test_failed_warm_up_is_left_for_the_first_message(self):
+        session, _ = self.session([[{"type": "result", "is_error": True, "result": "Not logged in"}]])
+        session.warm()  # no exception
 
 
 class FakeFallback:

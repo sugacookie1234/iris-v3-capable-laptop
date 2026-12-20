@@ -44,9 +44,16 @@ class Reply:
     model: str | None = None
 
 
-def command(exe: str, model: str, edition_dir: Path = EDITION_DIR) -> list[str]:
+def command(exe: str, model: str, edition_dir: Path = EDITION_DIR, *, effort: str | None = None,
+            builtin_tools: str | None = None) -> list[str]:
+    extra = []
+    if effort:
+        extra += ["--effort", effort]
+    if builtin_tools is not None:
+        # Claude Code's own tools (file search, etc.); IRIS and Notion tools come from MCP.
+        extra += ["--tools", builtin_tools]
     return [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-            "--model", model,
+            "--model", model, *extra,
             # No commands or code execution; file tools confined to the edition folder.
             "--restricted",
             # Anything not allowed below is denied instead of waiting for a prompt nobody sees.
@@ -57,8 +64,10 @@ def command(exe: str, model: str, edition_dir: Path = EDITION_DIR) -> list[str]:
 
 class ClaudeCodeSession:
     def __init__(self, exe: str, *, model: str = "opus", edition_dir: Path = EDITION_DIR,
-                 env: dict | None = None, timeout_s: float = 180.0, popen=subprocess.Popen) -> None:
+                 env: dict | None = None, timeout_s: float = 180.0, popen=subprocess.Popen,
+                 effort: str | None = None, builtin_tools: str | None = None) -> None:
         self._exe, self._model, self._dir = exe, model, Path(edition_dir)
+        self._effort, self._builtin_tools = effort, builtin_tools
         self._env, self._timeout, self._popen = env, timeout_s, popen
         self._process = None
         self._lines: queue.Queue = queue.Queue()
@@ -70,7 +79,8 @@ class ClaudeCodeSession:
         for name in list(environment):
             if name.startswith("ANTHROPIC_"):
                 environment.pop(name)
-        self._process = self._popen(command(self._exe, self._model, self._dir), cwd=str(self._dir),
+        self._process = self._popen(command(self._exe, self._model, self._dir, effort=self._effort,
+                                            builtin_tools=self._builtin_tools), cwd=str(self._dir),
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                     text=True, encoding="utf-8", bufsize=1, env=environment,
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -85,6 +95,20 @@ class ClaudeCodeSession:
 
     def alive(self) -> bool:
         return self._process is not None and self._process.poll() is None
+
+    WARM_UP = "(The IRIS window has just opened. No reply is needed; answer only: Ready.)"
+
+    def warm(self) -> None:
+        """Get Claude Code ready before the owner's first message.
+
+        Starting the process is not enough: Claude Code finishes its setup on the first message
+        (measured 2026-12-20: first reply 10-27 s even 20 s after start). A short hidden message
+        does that setup now; its reply is discarded. Failures are left for the first real ask.
+        """
+        try:
+            self.ask(self.WARM_UP)
+        except (ClaudeUnavailable, OSError):
+            pass
 
     def ask(self, text: str) -> Reply:
         with self._lock:

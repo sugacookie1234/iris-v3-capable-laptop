@@ -29,6 +29,11 @@ with Claude Code as the brain. The original `start-iris.bat` is unchanged; both 
 - **Brain:** one long-running Claude Code process (`iris/claude_code/session.py`) started in this
   folder, so it uses `CLAUDE.md`, IRIS's tools and Notion. It runs in restricted mode (no commands or
   code execution) and denies any tool not on its allow-list. Default model Opus (`IRIS_CLAUDE_MODEL`).
+- **Speed:** low effort (`IRIS_CLAUDE_EFFORT`, default `low`), Claude Code's own file tools off,
+  and a hidden warm-up message when the window opens. Measured 2026-12-20 with
+  `scripts/claude_speed_check.py` (Opus): first reply 26.9 s -> 2.7 s, tasks 7.3 s -> 5.0 s,
+  Notion calendar 12.0 s -> 8.6 s. The warm-up takes about 25 s in the background after launch.
+  Replies are kept short because they are read aloud.
 - **Changes:** record changes appear in the window as "Claude asks to: Create task (title: …)"
   through a token-protected loopback approval bridge (`iris/claude_code/approvals.py`); anything
   but Approve is a no. Notion is read-only in this version.
