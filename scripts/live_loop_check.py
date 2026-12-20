@@ -21,6 +21,8 @@ from iris.tasks.store import TaskStore  # noqa: E402
 from iris.terminal import create_brain, load_config  # noqa: E402
 from iris.tools import Approval  # noqa: E402
 from iris.usage import ProviderUsage  # noqa: E402
+from iris.memory.integration import respond_with_memory  # noqa: E402
+from iris.memory.store import MemoryStore  # noqa: E402
 
 OUT = Path(sys.argv[2])
 
@@ -107,7 +109,10 @@ def main():
         approvals.clear()
         started = time.monotonic()
         try:
-            result = brain.respond(text)
+            # Same path as the desktop app: persistent memory and linked-note context first.
+            with MemoryStore(root / "memory.sqlite3") as store:
+                result = respond_with_memory(brain, text, memory_store=store)
+
             entry = {
                 "scenario": name, "request": text,
                 "steps": [{"tool": r.plan.spec.name if r.plan else None,

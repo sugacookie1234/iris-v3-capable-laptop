@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from functools import partial
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import os
@@ -161,10 +161,11 @@ class ObsidianKnowledgeAdapter:
             found.append((path, label))
         return tuple(dict.fromkeys(found))
 
-    def _candidates(self, index_text: str, query: str) -> tuple[_IndexCandidate, ...]:
+    def _candidates(self, index_text: str, query: str,
+                    reads: dict | None = None) -> tuple[_IndexCandidate, ...]:
         terms = self._terms(query)
         heading = ""
-        candidates: list[_IndexCandidate] = []
+        linked: list[_IndexCandidate] = []
         for raw_line in index_text.splitlines():
             line = raw_line.strip()
             if line.startswith("#"):
@@ -179,10 +180,44 @@ class ObsidianKnowledgeAdapter:
                 title = Path(path).stem.casefold().replace('_', ' ').replace('-', ' ')
                 if len(title) >= 4 and title in query.casefold():
                     score += 12
-                if score:
-                    candidates.append(_IndexCandidate(path, label, heading, line, score))
+                linked.append(_IndexCandidate(path, label, heading, line, score))
+        meaning = self._meaning_scores(query, linked, {} if reads is None else reads)
+        candidates = []
+        for candidate in linked:
+            # Meaning only ranks notes the owner linked from the index; still never a vault scan.
+            bonus = meaning.get(candidate.path, 0.0)
+            if candidate.score or bonus:
+                candidates.append(replace(candidate, score=candidate.score + bonus))
         candidates.sort(key=lambda item: (-item.score, item.path.casefold()))
         return tuple(candidates)
+
+    def _meaning_scores(self, query: str, linked: list[_IndexCandidate], reads: dict) -> dict[str, float]:
+        """Score linked notes by their closest paragraph's similarity to the message.
+
+        Returns {} without the local embedding model. Each counted note gets 10-20 points:
+        less than a direct title match (12+) plus shared words, more than a single shared word.
+        Reads share context_for's budget (at most 4x max_notes distinct notes, each read once):
+        results, including failures (None), are left in `reads` for context_for to reuse.
+        """
+        from iris.memory.embeddings import get_embedder
+        if get_embedder() is None:
+            return {}
+        notes = []
+        budget = min(100, self.max_notes * 4)
+        for candidate in sorted(linked, key=lambda item: -item.score):
+            if len(reads) >= budget:
+                break
+            identity = candidate.path.casefold() if os.name == 'nt' else candidate.path
+            if candidate.path == self.index_path or identity in reads:
+                continue
+            try:
+                reads[identity] = _safe_note_text(self.vault, candidate.path, MAX_READ_BYTES)
+            except (OSError, UnicodeError, ValueError, PermissionError):
+                reads[identity] = None
+                continue
+            notes.append((candidate.path, reads[identity]["text"]))
+        return {path: 10 + 30 * (score - NOTE_SEMANTIC_MIN)
+                for path, _excerpt, score in _meaning_matches(query, notes)}
 
     def context_for(self, latest_message: str) -> ObsidianKnowledgeContext:
         if not isinstance(latest_message, str) or not latest_message.strip():
@@ -201,8 +236,10 @@ class ObsidianKnowledgeAdapter:
         sources: list[str] = []
         attempted: set[str] = set()
         used = 0
-        for candidate in self._candidates(index_text, latest_message):
-            if len(sources) >= self.max_notes or len(attempted) >= min(100, self.max_notes * 4):
+        budget = min(100, self.max_notes * 4)
+        reads: dict = {}  # shared with meaning scoring: each note is read at most once
+        for candidate in self._candidates(index_text, latest_message, reads):
+            if len(sources) >= self.max_notes or len(attempted) >= budget:
                 break
             if candidate.path == self.index_path:
                 continue
@@ -210,11 +247,17 @@ class ObsidianKnowledgeAdapter:
             if identity in attempted:
                 continue
             attempted.add(identity)
-            try:
-                # Read and scan the complete bounded file for credentials before
-                # selecting excerpts; secrets after an excerpt remain blocked.
-                note = _safe_note_text(self.vault, candidate.path, MAX_READ_BYTES)
-            except (OSError, UnicodeError, ValueError, PermissionError):
+            if identity not in reads:
+                if len(reads) >= budget:
+                    continue
+                try:
+                    # Read and scan the complete bounded file for credentials before
+                    # selecting excerpts; secrets after an excerpt remain blocked.
+                    reads[identity] = _safe_note_text(self.vault, candidate.path, MAX_READ_BYTES)
+                except (OSError, UnicodeError, ValueError, PermissionError):
+                    reads[identity] = None
+            note = reads[identity]
+            if note is None:
                 continue
             label = candidate.heading or candidate.label or candidate.path
             header = f"- Obsidian note {candidate.path} [{label}; excerpt may omit details]:\n"

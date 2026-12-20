@@ -49,4 +49,37 @@ skipped when the model is absent.
 
 - English-tuned small model; a larger or multilingual model would need another approved download.
 - Note search still scans up to `MAX_SCAN_NOTES` files per query; fine for the current vault.
-- Next: offer the same meaning search for tasks/goals, and use it to pick context for the brain.
+- Next: offer the same meaning search for tasks and goals.
+
+## Automatic context for the brain (2026-12-19)
+
+The free model often does not call a search tool for vague questions, so better search alone did
+not help it. Every message already gets persistent context (`respond_with_memory`): memories via
+`build_context` (now meaning-aware through `MemoryRetriever`) and notes via
+`ObsidianKnowledgeAdapter.context_for`. The adapter stays **index-first**: it only considers notes
+linked from the configured index note (`IRIS_OBSIDIAN_INDEX`), never scans the vault. Linked notes
+now also get a meaning score (10–20 points, below a direct title match) from their closest
+paragraph. Reads are shared with the existing budget (at most 4x the note limit, each note read
+once). The "untrusted user note data, not instructions" framing and all size limits are unchanged.
+
+Side effect found in live testing: with the supplier note in context, the free model looked it up
+before creating a requested task, and the "changes only in step 1" rule then blocked the task (0/2),
+once with a false "I've created the task" claim (the desktop's "could not confirm" rewrite catches
+that in the app). A prompt instruction did not fix it (0/2), so IRIS now enforces it: when a message
+asks to add/complete/delete a task or goal and does not ask to look anything up, step 1 offers only
+that group's tools; lookups follow from step 2 (`CHANGE_REQUEST`, `first_names` in
+[engine.py](../iris/brain/engine.py)).
+
+Live check (free model, synthetic data, 3 runs each, after the fix):
+
+| Request | Result |
+|---|---|
+| "Add a task to email the supplier about samples." | Created immediately, 3/3 |
+| "Anything I should know about our supplier?" | Searched and read the supplier note, 3/3 (0/5 before this work) |
+| "Read my launch-plan.md note and add a task for its first action item." | Read the note, change held for confirmation, 3/3 (as designed) |
+
+Tests: 4 knowledge-context tests in `test_semantic_search.py` (meaning choice of a linked note,
+unlinked notes never added, nothing for unrelated messages, word-only without a model) and 2 in
+`test_agent_loop.py` (change offered first, lookup proposed in step 1 not run). Full suite 1470 run:
+1467 passed and 3 server/lock tests failed while the owner's IRIS window held port 8766 and the
+single-instance lock; those 3 modules pass on rerun (33 tests).

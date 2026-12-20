@@ -57,6 +57,9 @@ MAX_SUPPLEMENTAL_CONTEXT_CHARS = 24_000
 MAX_TOOL_STEPS = 5
 MAX_TOOL_CALLS = 8
 
+# Words that ask IRIS to change a task or goal (used to put the change in step 1).
+CHANGE_REQUEST = re.compile(r"\b(?:add|create|complete|finish|mark|delete|remove|remind|update)\b", re.I)
+
 # A message that declines tool use ("don't read the file") gets no tools at all.
 _DECLINES_TOOLS = re.compile(r"\b(?:don['’]?t|do not|never|without|stop|avoid)\b", re.I)
 
@@ -292,6 +295,9 @@ class IRISBrain:
                 f"(at most {MAX_TOOL_STEPS} steps and {MAX_TOOL_CALLS} calls), looking at each result before the next step. "
                 "Tools that change records only work in your first step, before you have seen any tool result; "
                 "after that, describe the change and ask the user to confirm it in a new message. "
+                "So when the user asks you to add, complete, update or delete something, call that tool "
+                "immediately in your first step, using the user's own words; do not look anything up first. "
+                "Never say a change was made unless its tool result reports success. "
                 "Do not repeat a call you have already made. "
                 "When the user asks about their own work, projects, people, suppliers, plans, notes, tasks or "
                 "schedule, look it up with the read-only tools before saying you lack the information; "
@@ -349,14 +355,25 @@ class IRISBrain:
 
         options = self._options_for(route.reasoning)
 
-        def generate(conversation, with_tools):
-            if with_tools and tool_definitions:
+        def generate(conversation, with_tools, definitions=None):
+            definitions = tool_definitions if definitions is None else definitions
+            if with_tools and definitions:
                 return self._llm_registry.generate(
-                    target=plan.target, messages=conversation, options=options, tools=tool_definitions,
+                    target=plan.target, messages=conversation, options=options, tools=definitions,
                 )
             return self._llm_registry.generate(target=plan.target, messages=conversation, options=options)
 
-        response = generate(messages, True)
+        # A requested change goes first: changes only run in step 1, so when the user asks to
+        # add/complete/delete and does not ask to look anything up, step 1 offers only that
+        # group's tools. Lookups become available from step 2.
+        first_names = None
+        if (CHANGE_REQUEST.search(text) and (task_request or goal_request)
+                and not (workspace_request or obsidian_request or calendar_request or briefing_request)):
+            first_names = {spec.name for spec in tool_specs
+                           if (task_request and spec.name.startswith("tasks_"))
+                           or (goal_request and spec.name.startswith("goals_"))}
+        response = generate(messages, True, None if first_names is None else tuple(
+            self._tool_definition(spec) for spec in tool_specs if spec.name in first_names))
         if (self._tool_executor is None or not (requested_tools or route.needs_tools)
                 or not response.tool_calls):
             return BrainResult(
@@ -371,9 +388,11 @@ class IRISBrain:
             text, route, messages, response, generate,
             requested_tools=requested_tools,
             specs={spec.name: spec for spec in tool_specs},
+            first_names=first_names,
         )
 
-    def _run_tool_loop(self, text, route, messages, response, generate, *, requested_tools, specs):
+    def _run_tool_loop(self, text, route, messages, response, generate, *, requested_tools, specs,
+                       first_names=None):
         """Bounded multi-step tool use.
 
         Read-only tools may chain across steps. Tools that change records run
@@ -400,7 +419,9 @@ class IRISBrain:
             step += 1
             tool_messages = []
             for call in response.tool_calls:
-                result = self._loop_call(call, text, step, requested_tools, specs, seen)
+                allowed = specs if step > 1 or first_names is None else {
+                    name: spec for name, spec in specs.items() if name in first_names}
+                result = self._loop_call(call, text, step, requested_tools, allowed, seen)
                 if result is None:
                     finish = "repeat"
                     content = json.dumps({"status": "skipped",

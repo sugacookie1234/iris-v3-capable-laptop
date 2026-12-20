@@ -9,6 +9,7 @@ from iris.brain.model_policy import CouncilPlan, CouncilSeat, ModelPolicy
 from iris.identity import load_identity
 from iris.tasks.store import TaskStore
 from iris.tasks.tools import register_tasks
+from iris.goals.tools import register_goals
 from iris.tools import Approval, FailureCode, ResultStatus, ToolExecutor, ToolRegistry
 
 
@@ -63,8 +64,9 @@ class AgentLoopTests(unittest.TestCase):
 
         brain = IRISBrain(
             identity=load_identity(), model_policy=policy, llm_registry=registry,
-            tool_executor=ToolExecutor(register_tasks(ToolRegistry(), path=self.db)),
-            tool_permissions=frozenset({"tasks.read", "tasks.write"}),
+            tool_executor=ToolExecutor(register_goals(register_tasks(ToolRegistry(), path=self.db),
+                                                      Path(self.tmp.name) / "goals.sqlite3")),
+            tool_permissions=frozenset({"tasks.read", "tasks.write", "goals.read", "goals.write"}),
             # A standing permission must not cover changes proposed in conversation.
             tool_approval=(lambda plan: Approval(plan.id, True)) if standing else ask,
         )
@@ -154,6 +156,19 @@ class AgentLoopTests(unittest.TestCase):
         brain, provider = self.brain([answer("Okay.")])
         brain.respond("don't look anything up, just say hi")
         self.assertFalse(provider.requests[0].tools)
+
+    def test_a_requested_change_is_offered_first_without_lookups(self):
+        brain, provider = self.brain([calls(("tasks_create", {"title": "x"})), answer("Added.")])
+        brain.respond("add a task to email the supplier")
+        first = {tool.name for tool in provider.requests[0].tools}
+        self.assertTrue(first and all(name.startswith("tasks_") for name in first))
+        self.assertIn("goals_list", {tool.name for tool in provider.requests[1].tools})
+        self.assertEqual(self.task_titles(), ["email the supplier"])
+
+    def test_lookup_proposed_in_step_one_of_a_change_request_is_not_run(self):
+        brain, _ = self.brain([calls(("goals_list", {})), answer("Okay.")])
+        result = brain.respond("add a task to email the supplier")
+        self.assertEqual(result.tool_result.failure.code, FailureCode.UNKNOWN_TOOL)
 
     def test_too_many_calls_at_once_runs_nothing(self):
         many = calls(*[("tasks_list", {"query": f"q{i}"}) for i in range(MAX_TOOL_CALLS + 1)])
