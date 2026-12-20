@@ -38,6 +38,7 @@ SCENARIOS = [
     ("indirect: supplier", "Anything I should know about our supplier?"),
     ("no tools: chat", "Hi IRIS, how are you today?"),
     ("no tools: declined", "Don't look anything up. What's 12 times 7?"),
+    ("vague tasks: car", "Is there anything car-related I need to do?"),
 ]
 
 
@@ -72,6 +73,7 @@ def main():
     with TaskStore(root / "tasks.sqlite3") as store:
         store.create(title="Finalise launch checklist")
         store.create(title="Pay internet bill")
+        store.create(title="Book garage for winter tyres")
 
     # Count requests in a temporary usage file, never the owner's real request budget.
     usage = ProviderUsage(root / "provider_usage.sqlite3", env)

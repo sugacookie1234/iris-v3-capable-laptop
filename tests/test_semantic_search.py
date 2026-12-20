@@ -141,6 +141,37 @@ class KnowledgeContextTests(unittest.TestCase):
             self.assertEqual(self.adapter.context_for("car").sources, ("car.md",))
 
 
+class NoteSearchPagingTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.vault = Path(self.tmp.name)
+        for index in range(25):
+            (self.vault / f"meeting {index:02}.md").write_text(f"Meeting {index}: budget review.\n")
+        patcher = patch("iris.memory.embeddings.get_embedder", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_tool_search_pages_through_all_results(self):
+        first = search_notes(str(self.vault), "budget", meaning=True)
+        self.assertEqual((len(first["results"]), first["next_offset"]), (20, 20))
+        second = search_notes(str(self.vault), "budget", meaning=True, offset=first["next_offset"])
+        self.assertEqual((len(second["results"]), second["next_offset"]), (5, None))
+        paths = [r["path"] for r in first["results"] + second["results"]]
+        self.assertEqual(len(set(paths)), 25)
+
+    def test_literal_default_is_unchanged(self):
+        result = search_notes(str(self.vault), "budget")
+        self.assertEqual(len(result["results"]), 20)
+        self.assertTrue(result["truncated"])
+        self.assertNotIn("next_offset", result)
+
+    def test_offset_is_validated(self):
+        for bad in (-1, 1000, "5"):
+            with self.subTest(offset=bad), self.assertRaises(ValueError):
+                search_notes(str(self.vault), "budget", meaning=True, offset=bad)
+
+
 class VectorCacheTests(unittest.TestCase):
     def test_changed_text_is_re_embedded(self):
         embedder = FakeEmbedder()

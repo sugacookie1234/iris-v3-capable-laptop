@@ -83,3 +83,23 @@ unlinked notes never added, nothing for unrelated messages, word-only without a 
 `test_agent_loop.py` (change offered first, lookup proposed in step 1 not run). Full suite 1470 run:
 1467 passed and 3 server/lock tests failed while the owner's IRIS window held port 8766 and the
 single-instance lock; those 3 modules pass on rerun (33 tests).
+
+## Tasks and goals: list-then-judge instead of embeddings (2026-12-19)
+
+Embeddings were measured on ten realistic short task titles and nine vague queries before use:
+the right task ranked first only 4/9 times ("Buy groceries" outranked the target for "car stuff",
+"school work", "money" and "family"). Short titles carry too little text for this small model, so
+tasks and goals do **not** use meaning search. Personal task and goal lists are short, and the main
+model is better at this judgement, so:
+
+- `tasks_list` / `goals_list` descriptions say to omit the query for vague requests (`goals_list`
+  gained the optional literal `query` it lacked).
+- The free model ignored that and searched "car" anyway (0/3: "No car-related tasks", once "your
+  task list is empty"). So the tool now does it: when an exact-word query matches nothing, it
+  returns `{"exact_matches": [], "note": ..., "all_tasks"/"all_goals": [...]}` and the model
+  judges by meaning. Live check after the change: 3/3 found "Book garage for winter tyres".
+
+## Note search paging
+
+`obsidian_search` takes an optional `offset` and returns `next_offset` (None on the last page),
+20 results per page, offset at most 200. The literal default used by fixed recipes is unchanged.

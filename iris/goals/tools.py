@@ -21,8 +21,11 @@ def _handle(path, operation, **arguments):
     if operation == "list":
         if not Path(path).is_file():
             return []
+        from iris.tasks.tools import _fallback_to_all
         with GoalStore(path, read_only=True) as store:
-            return [goal.to_dict() for goal in store.list(**arguments)]
+            found = [goal.to_dict() for goal in store.list(**arguments)]
+            return _fallback_to_all(arguments.get("query", ""), found,
+                                    lambda: [goal.to_dict() for goal in store.list()], "goal")
     with GoalStore(path) as store:
         if operation == "update":
             identifier = arguments.pop("identifier")
@@ -36,7 +39,10 @@ def register_goals(registry: ToolRegistry, path=None):
     path = str(configured_path(path))
     s, i = ArgumentType.STRING, ArgumentType.INTEGER
     specs = (
-        ("list", "GREEN", (), "List local goals."),
+        ("list", "GREEN", (ToolArgument(
+            "query", "Optional exact words to match in titles/descriptions. For vague or topic requests, "
+            "omit it to get every goal and choose the relevant ones yourself.", s, False),),
+         "List local goals."),
         ("create", "YELLOW", (ToolArgument("title", "Goal title, 1 to 200 characters." , s),
              ToolArgument("description", "Goal description, up to 4000 characters.", s, False),
              ToolArgument("category", "personal, career, health, learning, project, financial, other.", s, False),

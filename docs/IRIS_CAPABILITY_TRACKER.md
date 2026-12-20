@@ -665,3 +665,16 @@ Live/manual test + device/provider: Dell dev laptop; OpenRouter free model; indi
 Privacy/cost/permission impact: tests no longer consume the owner's provider budget (12 of 13 entries per run removed); MCP mode relies on Claude Code's per-call prompt for approval and has no "no change after read" block; no paid service enabled
 Unresolved limitations: free model skips vague note lookups; one usage entry per full test run remains; MCP has no voice/HUD
 Next action: owner tries IRIS tools in a new Claude Code session; then meaning-based memory search. See [PHASE1-AGENT-LOOP.md](PHASE1-AGENT-LOOP.md) and [CLAUDE-CODE-BRAIN.md](CLAUDE-CODE-BRAIN.md)
+
+### 2026-12-19 Phase 1 completion: meaning search, brain context, change-first, standby fixes (Claude)
+
+Date: 2026-12-19
+Capability IDs: CAP-04, CAP-05, CAP-06, CAP-07, CAP-09
+PR / commit: branch `phase1/agent-loop`, commits `637ecee`, `69fc177`, `93a8422`, `333cac2` and the list-fallback/paging commit
+Status before -> after: unchanged (automated tests plus small live runs; not LIVE-VERIFIED)
+Code paths changed: `iris/memory/embeddings.py` (new), `iris/memory/retrieval.py`, `iris/obsidian.py`, `iris/brain/engine.py`, `iris/tasks/tools.py`, `iris/goals/tools.py`, `iris/voice/clap.py`, `iris/desktop/clap_listener.py`, `web/standby.js`
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1487 run, OK (4 skipped); 17 desktop checks pass
+Live/manual test + device/provider: Dell; OpenRouter free model; synthetic data: vague supplier question answered from notes 3/3 (was 0/5), requested change created 3/3, vague task question 3/3 after list fallback (0/3 before). Standby fixes (stand-by phrasing, clap-length limit, real clock) not yet confirmed by the owner live
+Privacy/cost/permission impact: one owner-approved 90 MB model download (Apache-2.0) to .local; all embedding local; no paid service
+Unresolved limitations: small English embedding model; clap-length limit tuned on synthetic levels; pane voice still on hold
+Next action: owner chooses Phase 2 (calendar/Gmail) or Phase 3 (finances). See [MEMORY-SEARCH.md](MEMORY-SEARCH.md) and [PANE-VOICE.md](PANE-VOICE.md)

@@ -18,6 +18,23 @@ def is_task_request(text: str) -> bool:
                 and re.search(r"\b(list|show|search|find|what|which|add|create|complete|finish|mark|delete|remove|remind)\b", text, re.I))
 
 
+def _fallback_to_all(query, found, everything, kind):
+    """When exact words match nothing, give the model the whole (short) list to judge by meaning.
+
+    Models often search a topic word ("car") that no title contains ("Book garage for winter
+    tyres") and then wrongly report that nothing exists.
+    """
+    if found or not isinstance(query, str) or not query.strip():
+        return found
+    items = everything()
+    if not items:
+        return found
+    return {"query": query, "exact_matches": [],
+            "note": (f"No {kind} contains the words '{query.strip()}'. All {len(items)} {kind}s are listed "
+                     f"below; decide which relate to the request by meaning, and say none do if none do."),
+            f"all_{kind}s": items}
+
+
 def _handle(path, operation, zone, goal_path, **arguments):
     with TaskStore(path) as store:
         if operation == "create" and arguments.get("goal_id"):
@@ -27,10 +44,14 @@ def _handle(path, operation, zone, goal_path, **arguments):
                     raise ValueError("Referenced goal not found.")
         if operation == "list":
             tz = local_zone(zone)
-            return [dict(t.to_dict(), overdue=t.is_overdue(),
-                         due_local=(datetime.fromisoformat(t.due_at).astimezone(tz).isoformat()
-                                    if t.due_at else None), timezone=zone)
-                    for t in store.list(**arguments)]
+
+            def rows(tasks):
+                return [dict(t.to_dict(), overdue=t.is_overdue(),
+                             due_local=(datetime.fromisoformat(t.due_at).astimezone(tz).isoformat()
+                                        if t.due_at else None), timezone=zone)
+                        for t in tasks]
+            found = rows(store.list(**arguments))
+            return _fallback_to_all(arguments.get("query", ""), found, lambda: rows(store.list()), "task")
         return getattr(store, operation)(**arguments).to_dict()
 
 
@@ -39,7 +60,10 @@ def register_tasks(registry: ToolRegistry, path=None, zone=None, goal_path=None)
     path = str(configured_path(path))
     string = ArgumentType.STRING
     for operation, authority, arguments in (
-        ("list", AuthorityLevel.GREEN, (ToolArgument("query", "Literal title/notes search.", string, False),)),
+        ("list", AuthorityLevel.GREEN, (ToolArgument(
+            "query", "Optional exact words to match in titles/notes. For vague or topic requests "
+            "('anything car-related?'), omit it to get every task and choose the relevant ones yourself.",
+            string, False),)),
         ("create", AuthorityLevel.YELLOW, (
             ToolArgument("title", "Original task text including verbatim deadline wording; never infer a date or time.", string),
             ToolArgument("notes", "Task notes (up to 10000 characters).", string, False),
