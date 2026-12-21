@@ -74,17 +74,25 @@ class CallConfig:
 
 # --- ringing -----------------------------------------------------------------------------
 
-def ring(config: CallConfig, call_url: str, *, opener=None, missed: bool = False) -> None:
-    """Make the phone ring (urgent ntfy push). The alert carries no personal data."""
+ALERTS = {"call": "IRIS is calling. Tap to answer.",
+          "missed": "Missed call from IRIS. Open IRIS on your laptop.",
+          "notice": "IRIS has an update for you. Ask IRIS \"what's new?\" on your laptop."}
+
+
+def ring(config: CallConfig, call_url: str, *, opener=None, missed: bool = False, kind: str | None = None) -> None:
+    """Ring the phone (urgent ntfy push), or send a quiet notice. Alerts carry no personal data."""
     from iris.security.guard import LockdownActive, ensure_not_locked, guard_outgoing
-    body = "Missed call from IRIS. Open IRIS on your laptop." if missed else "IRIS is calling. Tap to answer."
+    kind = kind or ("missed" if missed else "call")
+    missed = kind != "call"
+    body = ALERTS[kind]
     try:
         ensure_not_locked("ntfy (phone alerts)")
         guard_outgoing(body + call_url, "ntfy (phone alerts)")
     except LockdownActive as locked:
         raise CallError(str(locked)) from None
     headers = {"Title": "IRIS", "Priority": "3" if missed else "5",
-               "Tags": "telephone_receiver" if not missed else "telephone", "User-Agent": "IRIS"}
+               "Tags": {"call": "telephone_receiver", "missed": "telephone", "notice": "bell"}[kind],
+               "User-Agent": "IRIS"}
     if not missed:
         headers["Click"] = call_url
         headers["Actions"] = f"view, Answer, {call_url}, clear=true"

@@ -69,7 +69,7 @@ Do not use a single ambiguous “done” marker. `TESTED` and `LIVE-VERIFIED` re
 | M2 Welcome Home scene | NOT STARTED | One actual hardware end-to-end scenario succeeds | Depends M1 (partial), wake baseline |
 | M3 Memory import | NOT STARTED | Local export import with preview, consent and undo | Depends M1 |
 | M4 App connectors | NOT STARTED | One connector at a time, scoped OAuth and live acceptance | Depends M0 |
-| M5 Watchtower v1 | NOT STARTED | One real new update, no duplicates, quiet hours | Depends M1 + relevant M4 |
+| M5 Watchtower v1 | IN-PROGRESS | One real new update, no duplicates, quiet hours | Depends M1 + relevant M4 |
 | M6 Unified phone | NOT STARTED | Authenticated remote view of approved context | Depends M1, phone setup |
 | M7 Skills and jobs | IN-PROGRESS | Fixed read-only notes jobs with progress, cancellation and recovery | General jobs, trusted skill loading and coding-agent delegation pending |
 | M8 Business/always-on | FIRST LOCAL SLICE | Local feasibility implemented; hosted worker and autonomous operations deferred | See BUSINESS-WORKSPACE.md; broader dependencies M5–M7 |
@@ -812,3 +812,15 @@ Live/manual test + device/provider: none yet; needs ntfy and Tailscale on the ow
 Privacy/cost/permission impact: free (ntfy public server, Tailscale personal plan); ring alerts carry no personal data; call page only via the owner's Tailscale login and a one-time link; isolated assistant with no tools or paid search; no transcript stored
 Unresolved limitations: hold-to-talk, not continuous conversation; laptop must be awake and online; IRIS only calls when asked ("call me") until monitors (Watchtower) decide when something is worth a call; page not yet seen on a phone
 Next action: owner installs ntfy and Tailscale and runs `python -m iris.call setup`
+### 2026-12-21 Watchtower v1: awaited email replies (Claude)
+
+Date: 2026-12-21
+Capability IDs: M5, CAP-18
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Watch for awaited emails and alert the owner once`)
+Status before -> after: M5 NOT STARTED -> IN-PROGRESS (automated tests; no real inbox yet)
+Code paths changed: `iris/watch.py` (new), `iris/mail.py` (`sender` filter), `iris/call/service.py` (alert kinds call/missed/notice), `iris/terminal.py`, `iris/brain/engine.py` (watch tools gated; watch_create first), `iris/desktop/runtime.py` (background Watchtower), `iris/desktop/commands.py` ("what's new"), `tests/test_watch.py` (new), `docs/WATCHTOWER.md` (new)
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1574 run, OK (4 skipped); 17 desktop checks pass
+Live/manual test + device/provider: none yet (needs an email account and, for calls, ntfy + Tailscale)
+Privacy/cost/permission impact: free; read-only mail checks every 10 minutes while IRIS runs; watches need approval; alerts carry no personal data; lockdown stops checks
+Unresolved limitations: email only (no web pages, releases or prices yet); runs only while the laptop is awake with IRIS open; sender matching is by name or address as the mail server matches it
+Next action: owner adds an email account and tries "watch for a reply from ... and call me"

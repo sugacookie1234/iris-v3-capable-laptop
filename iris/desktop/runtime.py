@@ -157,8 +157,17 @@ class DesktopRuntime:
         if links and getattr(self, "calendar_sync", None) is None and not self._closed:
             self.calendar_sync = CalendarSyncer(links)
             self.calendar_sync.start()
+        # Watchtower: background checks for awaited emails the owner asked IRIS to watch for.
+        from iris.mail import configured_accounts
+        accounts = configured_accounts(self.settings)
+        if accounts and getattr(self, "watchtower", None) is None and not self._closed:
+            from iris.watch import Watchtower, WatchStore
+            self.watchtower = Watchtower(WatchStore(), accounts, self.config.timezone)
+            self.watchtower.start()
 
     def close(self):
+        if getattr(self, "watchtower", None) is not None:
+            self.watchtower.close()
         if getattr(self, "calendar_sync", None) is not None:
             self.calendar_sync.close()
         if self._windows_productivity is not None:

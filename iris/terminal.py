@@ -687,6 +687,9 @@ def create_brain(config: ChatConfig, *, memory_path=None) -> IRISBrain:
         from iris.mail import MAIL_PERMISSIONS, register_mail
         register_mail(tool_registry, {account.number: account for account in config.mail_accounts}, config.timezone)
         tool_permissions |= MAIL_PERMISSIONS
+        from iris.watch import WATCH_PERMISSIONS, register_watch
+        register_watch(tool_registry)
+        tool_permissions |= WATCH_PERMISSIONS
     register_goals(tool_registry, config.goals_path)
     register_briefing(
         tool_registry, task_path=config.tasks_path, goal_path=config.goals_path,

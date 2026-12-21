@@ -91,6 +91,15 @@ class DesktopCommands:
             "Lockdown in effect, sir. All saved secrets are sealed and my outside connections are stopped. "
             "The steps to change anything that leaked are on screen.")
 
+    def _whats_new(self):
+        """Watch events not yet heard (the desktop's view of Watchtower)."""
+        from iris.watch import WatchStore
+        events = WatchStore().unread_events(mark_read=True)
+        if not events:
+            return self.answer('Nothing new from what I\'m watching.', 'Nothing new, sir.')
+        text = '\n'.join(event['summary'] for event in events)
+        return self.answer(text, (f'{len(events)} updates, sir. ' if len(events) > 1 else 'One update, sir. ') + text)
+
     def _call_me(self):
         from iris.call.service import CallConfig, CallError, start_call_in_background
         from iris.local_config import effective_environment
@@ -123,6 +132,8 @@ class DesktopCommands:
             if command in {'lock down', 'lockdown', 'security lockdown', 'emergency lockdown', 'lock everything down',
                            'go into lockdown', 'initiate lockdown'}:
                 return self._lockdown(f'Owner said: "{text.strip()[:120]}"')
+            if command in {"what's new", 'what is new', 'any updates', 'anything new', 'any news'}:
+                return self._whats_new()
             if command in {'call me', 'call my phone', 'give me a call', 'ring my phone', 'ring me'}:
                 return self._call_me()
             if command in {'security status', "what's the security status", 'what is the security status',

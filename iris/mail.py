@@ -268,7 +268,7 @@ def _zone(name):
 
 def search(accounts: dict[int, MailAccount], *, account: int | None = None, query: str = "",
            days: int = 14, unread_only: bool = False, limit: int = 10, zone: str = "America/Toronto",
-           factory=None, today: datetime | None = None) -> dict:
+           sender: str = "", factory=None, today: datetime | None = None) -> dict:
     """Newest matching inbox messages across the chosen accounts; nothing is marked read."""
     if type(days) is not int or not 1 <= days <= 365:
         raise ValueError("days must be 1 to 365.")
@@ -276,13 +276,16 @@ def search(accounts: dict[int, MailAccount], *, account: int | None = None, quer
         raise ValueError(f"limit must be 1 to {MAX_RESULTS}.")
     if not isinstance(query, str) or len(query) > 200:
         raise ValueError("query must be text under 200 characters.")
+    if not isinstance(sender, str) or len(sender) > 200:
+        raise ValueError("sender must be a name or address under 200 characters.")
     chosen = _choose(accounts, account)
     tz = _zone(zone)
     since = ((today or datetime.now(timezone.utc)) - timedelta(days=days)).strftime("%d-%b-%Y")
     messages, problems = [], []
     for item in chosen:
         try:
-            messages += _search_one(item, query.strip(), since, days, unread_only, limit, tz, factory)
+            messages += _search_one(item, query.strip(), since, days, unread_only, limit, tz, factory,
+                                    sender.strip())
         except MailError as error:
             problems.append(str(error))
     if problems and len(problems) == len(chosen):
@@ -297,16 +300,19 @@ def search(accounts: dict[int, MailAccount], *, account: int | None = None, quer
     return result
 
 
-def _search_one(account, query, since, days, unread_only, limit, tz, factory):
+def _search_one(account, query, since, days, unread_only, limit, tz, factory, sender=""):
+    if any(c in sender for c in '"\\'):
+        raise ValueError("sender must not contain quotes.")
     client = _connect(account, factory)
     try:
         _ok(client.select("INBOX", readonly=True), account, "open the inbox")
         if account.gmail:  # Gmail's own search syntax, e.g. from:prof@school.edu
-            raw = " ".join(filter(None, [query, f"newer_than:{days}d", "is:unread" if unread_only else ""]))
+            who = (f"from:{sender}" if re.fullmatch(r"[^@\s]+@[^@\s]+", sender) else f'from:"{sender}"') if sender else ""
+            raw = " ".join(filter(None, [who, query, f"newer_than:{days}d", "is:unread" if unread_only else ""]))
             criteria = ("X-GM-RAW", _quote(raw))
         else:
             criteria = ("SINCE", since) + (("UNSEEN",) if unread_only else ()) + (
-                ("TEXT", _quote(query)) if query else ())
+                ("FROM", _quote(sender)) if sender else ()) + (("TEXT", _quote(query)) if query else ())
         data = _ok(client.uid("SEARCH", *criteria), account, "search")
         uids = (data[0] or b"").split()[-limit:]
         if not uids:
@@ -495,6 +501,7 @@ def register_mail(registry, accounts: dict[int, MailAccount], zone: str):
         timeout=45, arguments=(
             ToolArgument("query", "Words or Gmail search terms, e.g. 'from:prof@school.edu' or 'internship'. "
                                   "Leave empty for the newest messages.", ArgumentType.STRING, False),
+            ToolArgument("sender", "Only messages from this name or address (e.g. 'Dr Lee').", ArgumentType.STRING, False),
             ToolArgument("account", "Only this account number.", ArgumentType.INTEGER, False),
             ToolArgument("days", "How many days back, 1 to 365 (default 14).", ArgumentType.INTEGER, False),
             ToolArgument("unread_only", "Only unread messages.", ArgumentType.BOOLEAN, False),
