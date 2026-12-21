@@ -52,14 +52,15 @@ class PhoneAssistant:
         self.provider = OpenAICompatibleProvider(replace(self.config.provider, timeout_seconds=45))
         self.identity = compile_identity_prompt(load_identity())
 
-    def reply(self, text: str, history: Sequence[tuple[str, str]] = (), channel: str = "sms") -> str:
+    def reply(self, text: str, history: Sequence[tuple[str, str]] = (), channel: str = "sms",
+              allow_search: bool = True) -> str:
         if not isinstance(channel, str) or channel not in REPLY_LIMITS:
             raise ValueError("Unknown phone reply channel.")
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_INPUT_CHARS:
             raise ValueError("Phone messages must contain 1–2000 characters.")
         previous = self._history(history)
         text = text.strip()
-        query = search_query(text)
+        query = search_query(text) if allow_search else None  # web search is billed per search
         if query is not None:
             # Search receives only this explicit query, never phone history or
             # private desktop context. research() itself rejects tool calls.

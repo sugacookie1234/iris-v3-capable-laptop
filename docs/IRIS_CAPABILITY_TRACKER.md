@@ -800,3 +800,15 @@ Live/manual test + device/provider: `python -m iris.security --status` on the De
 Privacy/cost/permission impact: removes a path where Claude Code in auto mode could change owner records; no new services; free
 Unresolved limitations: BitLocker off (owner action); a calendar secret link sits in a Claude Code transcript (owner should reset it); free model providers may log prompts; guard knows only saved secrets
 Next action: owner turns on BitLocker and resets the shared calendar link; choose a free alert channel for phone notifications
+### 2026-12-21 Free calls to the owner's phone (Claude)
+
+Date: 2026-12-21
+Capability IDs: CAP-04
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Let IRIS call the owner's phone for free`)
+Status before -> after: new capability, IN-PROGRESS (automated tests; not yet on a real phone)
+Code paths changed: `iris/call/` (new: `service.py`, `__main__.py`), `iris/phone/assistant.py` (`allow_search`), `iris/desktop/commands.py` ("call me"), `iris/security/guard.py` (ntfy topic and PINs are secrets), `tests/test_call.py` (new), `docs/CALLS.md` (new)
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1565 run, OK (4 skipped); 17 desktop checks pass; call page script passes `node --check`
+Live/manual test + device/provider: none yet; needs ntfy and Tailscale on the owner's phone and laptop
+Privacy/cost/permission impact: free (ntfy public server, Tailscale personal plan); ring alerts carry no personal data; call page only via the owner's Tailscale login and a one-time link; isolated assistant with no tools or paid search; no transcript stored
+Unresolved limitations: hold-to-talk, not continuous conversation; laptop must be awake and online; IRIS only calls when asked ("call me") until monitors (Watchtower) decide when something is worth a call; page not yet seen on a phone
+Next action: owner installs ntfy and Tailscale and runs `python -m iris.call setup`

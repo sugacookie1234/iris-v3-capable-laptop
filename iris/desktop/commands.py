@@ -91,6 +91,16 @@ class DesktopCommands:
             "Lockdown in effect, sir. All saved secrets are sealed and my outside connections are stopped. "
             "The steps to change anything that leaked are on screen.")
 
+    def _call_me(self):
+        from iris.call.service import CallConfig, CallError, start_call_in_background
+        from iris.local_config import effective_environment
+        try:
+            CallConfig.from_settings(effective_environment())
+        except CallError as error:
+            return self.answer(str(error), "Calling isn't set up yet, sir. The steps are on screen.")
+        start_call_in_background("IRIS here, sir. You asked me to call. What can I do for you?")
+        return self.answer('Ringing your phone now. Answer within two minutes.', 'Ringing your phone now, sir.')
+
     def _security_status(self):
         from iris.security.guard import incidents, lockdown_status
         state, recent = lockdown_status(), incidents(limit=5)
@@ -113,6 +123,8 @@ class DesktopCommands:
             if command in {'lock down', 'lockdown', 'security lockdown', 'emergency lockdown', 'lock everything down',
                            'go into lockdown', 'initiate lockdown'}:
                 return self._lockdown(f'Owner said: "{text.strip()[:120]}"')
+            if command in {'call me', 'call my phone', 'give me a call', 'ring my phone', 'ring me'}:
+                return self._call_me()
             if command in {'security status', "what's the security status", 'what is the security status',
                            'any security incidents', 'show security incidents'}:
                 return self._security_status()

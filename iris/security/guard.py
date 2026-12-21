@@ -34,7 +34,7 @@ SECURITY_DIR = ROOT / ".local" / "security"
 MIN_SECRET = 8
 
 # Setting names whose values are credentials (or contain them).
-_SECRET_NAME = re.compile(r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|SID|ICS_URL(?:_\d)?|MAIL_ACCOUNT_\d)$|"
+_SECRET_NAME = re.compile(r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|SID|ICS_URL(?:_\d)?|MAIL_ACCOUNT_\d|NTFY_TOPIC|PIN)$|"
                           r"^TWILIO_|^ANTHROPIC_API|^OPENAI_API|^OPENROUTER", re.I)
 
 _lock = threading.Lock()
