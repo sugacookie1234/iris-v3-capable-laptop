@@ -45,6 +45,8 @@ includes it in error messages; reset it in Google Calendar if it ever leaks.
 | A lone or doubled carriage return was rejected as a control character | treated as a line break |
 | "What's on my plate?" once listed invented tasks without calling a tool | tool policy forbids listing tasks, goals, events or notes not returned by a tool this request; next runs 3/3 used tools |
 | Owner's real feed (2026-12-20): 22 repeating events with `WKST=SU` (Google's Sunday week start) made the whole calendar unreadable | any `WKST` day is accepted, and multi-week intervals count weeks from that day |
+| Owner's second calendar: single occurrences edited in Google/Notion (`RECURRENCE-ID`) made the whole calendar unreadable | an edited occurrence replaces the series occurrence it names; one without its series, or with `RANGE`, still fails closed |
+| Same calendar: a repeating event whose first date is not one of its repeat days was rejected | allowed; only the repeat days are generated (as python-dateutil does) |
 | Same feed: the sync kept every repeating series first, including ones that ended months ago, so the size limit pushed out current one-off events | a series whose `UNTIL` is before the 30-day window, or that starts after it, is dropped |
 
 Still by design: one event IRIS cannot read makes the whole calendar unavailable (fail closed), so a

@@ -172,7 +172,7 @@ def parse_events(text: str, zone: str) -> list[dict]:
         elif stack == ['VCALENDAR', 'VEVENT']:
             if name in current and name in {'UID', 'DTSTART', 'DTEND', 'DURATION', 'RRULE', 'SUMMARY', 'LOCATION', 'STATUS'}:
                 raise ValueError('Duplicate event property.')
-            if name in {'RDATE', 'RECURRENCE-ID', 'EXRULE'}:
+            if name in {'RDATE', 'EXRULE'} or (name == 'RECURRENCE-ID' and params.get('RANGE')):
                 raise ValueError('Unsupported recurrence exceptions; no partial calendar results returned.')
             if name == 'EXDATE':
                 current.setdefault(name, []).append((params, value))
@@ -183,11 +183,19 @@ def parse_events(text: str, zone: str) -> list[dict]:
     if stack or not closed or not version:
         raise ValueError('Incomplete calendar.')
     seen = set()
+    series = {event.get('UID', ({}, ''))[1] for event in events
+              if 'RRULE' in event and 'RECURRENCE-ID' not in event}
     for event in events:
         uid = event.get('UID', ({}, ''))[1]
-        if not uid or uid in seen or 'DTSTART' not in event:
+        # An edited occurrence of a repeating event (RECURRENCE-ID) shares its series' UID.
+        key = (uid, event['RECURRENCE-ID'][1] if 'RECURRENCE-ID' in event else None)
+        if not uid or key in seen or 'DTSTART' not in event:
             raise ValueError('Events need unique UIDs and DTSTART.')
-        seen.add(uid)
+        seen.add(key)
+        if 'RECURRENCE-ID' in event:
+            if uid not in series or 'RRULE' in event:
+                raise ValueError('An edited occurrence needs its repeating event in the same calendar.')
+            _instant(event['RECURRENCE-ID'], zone)
         _instant(event['DTSTART'], zone)
         if 'DTSTAMP' in event:
             _instant(event['DTSTAMP'], zone)
@@ -229,8 +237,8 @@ def _rule(prop, start, all_day, zone):
     if 'BYDAY' in rule:
         if rule['FREQ'] != 'WEEKLY' or any(d not in ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU') for d in rule['BYDAY'].split(',')):
             raise ValueError('Only plain weekly BYDAY is supported.')
-        if ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')[start.weekday()] not in rule['BYDAY'].split(','):
-            raise ValueError('DTSTART must match BYDAY.')
+        # A DTSTART off the BYDAY days is allowed (calendar apps produce it); only BYDAY days are
+        # generated, like python-dateutil, because the expansion below filters by weekday.
     if 'UNTIL' in rule:
         until, kind = _instant(({'VALUE': 'DATE'} if all_day else {}, rule['UNTIL']), zone)
         if kind != all_day or (not all_day and not rule['UNTIL'].endswith('Z')):
@@ -278,7 +286,14 @@ def list_events(source: CalendarSource, period: str = 'upcoming', days: int = 7,
     else:
         lower, upper = local, midnight + timedelta(days=days)
     output, budget = [], 0
-    for event in parse_events(read_calendar(source), source.zone):
+    events = parse_events(read_calendar(source), source.zone)
+    # Edited occurrences replace the series' occurrence at their RECURRENCE-ID (RFC 5545 3.8.4.4).
+    replaced: dict[str, set] = {}
+    for event in events:
+        if 'RECURRENCE-ID' in event:
+            moved, _ = _instant(event['RECURRENCE-ID'], source.zone)
+            replaced.setdefault(event['UID'][1], set()).add(moved.astimezone(UTC))
+    for event in events:
         start, all_day = _instant(event['DTSTART'], source.zone)
         end = start + timedelta(days=1) if all_day else start
         if 'DURATION' in event and 'DTEND' not in event:
@@ -291,7 +306,7 @@ def list_events(source: CalendarSource, period: str = 'upcoming', days: int = 7,
         duration = (end.astimezone(start.tzinfo) - start if all_day
                     else end.astimezone(UTC) - start.astimezone(UTC))
         rule = _rule(event.get('RRULE'), start, all_day, source.zone)
-        excluded = set()
+        excluded = set(replaced.get(event['UID'][1], ())) if rule else set()
         for params, values in event.get('EXDATE', []):
             for value in values.split(','):
                 excluded_at, kind = _instant((params, value), source.zone)

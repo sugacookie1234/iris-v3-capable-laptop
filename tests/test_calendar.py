@@ -69,6 +69,29 @@ class CalendarTests(unittest.TestCase):
         days = [e['start'][:10] for e in self.events('upcoming', 31)]
         self.assertEqual(days, ['2026-09-13', '2026-09-14', '2026-09-27', '2026-09-28'])
 
+    def test_edited_occurrence_replaces_the_series_occurrence(self):
+        # Daily 23:00 sleep; the 15 September one was moved to 22:00 (Google sends RECURRENCE-ID).
+        self.write('UID:sleep\nDTSTART:20260914T230000Z\nRRULE:FREQ=DAILY;COUNT=3\nSUMMARY:Sleep',
+                   'UID:sleep\nRECURRENCE-ID:20260915T230000Z\nDTSTART:20260915T220000Z\nSUMMARY:Sleep early')
+        result = [(e['start'][:16], e['title']) for e in self.events('upcoming', 7)]
+        self.assertEqual(result, [('2026-09-14T23:00', 'Sleep'), ('2026-09-15T22:00', 'Sleep early'),
+                                  ('2026-09-16T23:00', 'Sleep')])
+
+    def test_edited_occurrence_without_its_series_or_with_a_range_fails_closed(self):
+        for events in (('UID:x\nDTSTART:20260914T180000Z\nRECURRENCE-ID:20260914T180000Z',),
+                       ('UID:s\nDTSTART:20260914T230000Z\nRRULE:FREQ=DAILY;COUNT=3',
+                        'UID:s\nRECURRENCE-ID;RANGE=THISANDFUTURE:20260915T230000Z\nDTSTART:20260915T220000Z')):
+            with self.subTest(events=events):
+                self.write(*events)
+                with self.assertRaises(ValueError):
+                    self.events()
+
+    def test_start_off_the_repeat_days_uses_only_the_repeat_days(self):
+        # Starts on a Monday but repeats on Tuesdays and Thursdays.
+        self.write('UID:gym\nDTSTART:20260914T120000Z\nRRULE:FREQ=WEEKLY;BYDAY=TU,TH;COUNT=3')
+        days = [e['start'][:10] for e in self.events('upcoming', 7)]
+        self.assertEqual(days, ['2026-09-15', '2026-09-17'])
+
     def test_recurrence_preserves_local_time_across_dst(self):
         self.at = datetime(2026, 10, 31, 12, tzinfo=timezone.utc)
         self.write('UID:dst\nDTSTART;TZID=America/Toronto:20261031T090000\nRRULE:FREQ=DAILY;COUNT=3')

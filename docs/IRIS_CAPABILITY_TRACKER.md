@@ -752,3 +752,15 @@ Live/manual test + device/provider: owner's calendar 1 still syncs (`--list` sho
 Privacy/cost/permission impact: links stored encrypted per number, never printed (`--list` shows numbers only, errors name the calendar number); a failing calendar keeps the previous copy rather than showing a schedule with a calendar missing
 Unresolved limitations: events do not record which calendar they came from; size limit (63 KB) is shared by all calendars; setup.bat still asks only for calendar 1
 Next action: owner adds the calendar holding the sleep/wake blocks with `--set-link 2`
+### 2026-12-20 Calendar: edited occurrences and off-day starts (Claude)
+
+Date: 2026-12-20
+Capability IDs: CAP-17
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Read edited occurrences of repeating calendar events`)
+Status before -> after: CAP-17 IN-PROGRESS (owner's real calendars now list correctly; not yet confirmed in the IRIS window)
+Code paths changed: `iris/calendar.py` (`RECURRENCE-ID` overrides replace series occurrences; DTSTART off BYDAY allowed), `tests/test_calendar.py`, `docs/CALENDAR.md`
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1528 run, OK (4 skipped)
+Live/manual test + device/provider: owner's calendars 1 and 2 merged (185 of 842 events kept): before, listing raised "Unsupported recurrence exceptions", then "DTSTART must match BYDAY"; after, today 4, tomorrow 3, next 7 days 13 events, matching the owner's Notion Calendar week read earlier (finals block, holiday period from 24 Dec, wake 07:00 Tue-Fri and 06:30 Sat, sleep 23:00)
+Privacy/cost/permission impact: none
+Unresolved limitations: `RDATE`, `EXRULE` and `RANGE=THISANDFUTURE` still fail closed; events do not show their calendar's name
+Next action: owner adds calendar 3 with `--set-link 3`
