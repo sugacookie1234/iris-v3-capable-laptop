@@ -824,3 +824,15 @@ Live/manual test + device/provider: none yet (needs an email account and, for ca
 Privacy/cost/permission impact: free; read-only mail checks every 10 minutes while IRIS runs; watches need approval; alerts carry no personal data; lockdown stops checks
 Unresolved limitations: email only (no web pages, releases or prices yet); runs only while the laptop is awake with IRIS open; sender matching is by name or address as the mail server matches it
 Next action: owner adds an email account and tries "watch for a reply from ... and call me"
+### 2026-12-21 Job search and applications tracker (Claude)
+
+Date: 2026-12-21
+Capability IDs: CAP-04
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Search remote jobs and track applications`)
+Status before -> after: new capability, IN-PROGRESS (automated tests; feed probed live once)
+Code paths changed: `iris/jobs.py` (new), `iris/terminal.py` (register jobs tools), `iris/brain/engine.py` (job tools only for job messages; `jobs_track` first for "I applied…"), `tests/test_jobs.py` (new), `docs/JOBS.md` (new)
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1589 run, OK (4 skipped); 17 desktop checks pass
+Live/manual test + device/provider: Remotive public API probed 2026-12-21 (HTTP 200, listings returned); Arbeitnow 200; The Muse 404. Not yet tried through the IRIS window
+Privacy/cost/permission impact: free; one listing download at most every 6 hours and 4 times a day (Remotive's guidance), search words stay on the laptop; results credit and link to Remotive; recording applications needs approval
+Unresolved limitations: remote jobs only (Remotive); no CV or cover-letter drafting yet; job-alert emails not parsed into the tracker; interview dates not added to the calendar
+Next action: owner tries "find me python internships" and "I applied to …"; then CV and cover-letter drafts in the vault

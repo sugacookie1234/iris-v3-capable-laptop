@@ -44,6 +44,7 @@ from iris.tasks.tools import is_task_request
 from iris.calendar import is_calendar_request, schedule_read_call
 from iris.mail import is_mail_request
 from iris.watch import is_watch_request
+from iris.jobs import TRACK_REQUEST, is_job_request
 from iris.briefing import is_briefing_request
 from iris.goals.tools import is_goal_request
 from iris.obsidian import is_obsidian_request
@@ -278,6 +279,7 @@ class IRISBrain:
         obsidian_request = is_obsidian_request(text)
         mail_request = is_mail_request(text)
         watch_request = is_watch_request(text)
+        job_request = is_job_request(text)
         # Read-only tools are offered on every message so the model can decide when a
         # lookup helps ("what's on my plate?"), unless the user declines tool use.
         # Record-changing tools stay behind the explicit keyword gates above.
@@ -285,7 +287,7 @@ class IRISBrain:
         direct_read_call = direct_workspace_read_call(text)
         if (direct_read_call is None and open_reads and not CHANGE_REQUEST.search(text)
                 and not (task_request or goal_request or obsidian_request or workspace_request or briefing_request
-                         or mail_request or watch_request)
+                         or mail_request or watch_request or job_request)
                 and "calendar_list" in {spec.name for spec in self._tool_executor.specifications()
                                         if set(spec.required_permissions) <= self._tool_permissions}):
             # A plain schedule question: look up the right day first instead of trusting the model
@@ -294,7 +296,9 @@ class IRISBrain:
         if self._tool_executor is not None:
             tool_specs = tuple(spec for spec in self._tool_executor.specifications()
                                if set(spec.required_permissions) <= self._tool_permissions and (
-                                   (open_reads and reads_only(spec))
+                                   # Job tools only for job messages: fewer tools for the model,
+                                   # and no listing download on unrelated questions.
+                                   (open_reads and reads_only(spec) and not spec.name.startswith("jobs_"))
                                    or (workspace_request and spec.name.startswith("workspace_"))
                                    or (task_request and spec.name.startswith("tasks_"))
                                    or (calendar_request and spec.name == "calendar_list")
@@ -302,7 +306,8 @@ class IRISBrain:
                                    or (goal_request and spec.name.startswith("goals_"))
                                    or (obsidian_request and spec.name.startswith("obsidian_"))
                                    or (mail_request and spec.name.startswith("mail_"))
-                                   or (watch_request and spec.name.startswith("watch_"))))
+                                   or (watch_request and spec.name.startswith("watch_"))
+                                   or (job_request and spec.name.startswith("jobs_"))))
         requested_tools = bool(tool_specs)
         if requested_tools:
             tool_definitions = tuple(self._tool_definition(spec) for spec in tool_specs)
@@ -399,6 +404,11 @@ class IRISBrain:
             # "Watch for a reply from Dr Lee and call me": the watch is set up in step 1, before any
             # email is read; IRIS checks the mail itself in the background.
             first_names = {"watch_create"}
+        elif (job_request and TRACK_REQUEST.search(text)
+              and not re.search(r"\b(?:find|search|look for|show|list|what|which|how many)\b", text, re.I)
+              and any(s.name == "jobs_track" for s in tool_specs)):
+            # "I applied to Shopify for the backend intern role": record it in step 1.
+            first_names = {"jobs_track"}
         elif mail_request and DRAFT_REQUEST.search(text) and any(s.name == "mail_draft" for s in tool_specs):
             # "Draft a reply to Dr Lee saying ...": the draft runs in step 1, before any email has
             # been read, so text inside an email can never cause a draft. IRIS threads the reply.
