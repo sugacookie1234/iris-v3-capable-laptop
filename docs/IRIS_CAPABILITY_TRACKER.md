@@ -764,3 +764,15 @@ Live/manual test + device/provider: owner's calendars 1 and 2 merged (185 of 842
 Privacy/cost/permission impact: none
 Unresolved limitations: `RDATE`, `EXRULE` and `RANGE=THISANDFUTURE` still fail closed; events do not show their calendar's name
 Next action: owner adds calendar 3 with `--set-link 3`
+### 2026-12-20 Calendar 3, long ranges and schedule questions (Claude)
+
+Date: 2026-12-20
+Capability IDs: CAP-17, CAP-05
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Answer schedule questions from the right day of the calendar`)
+Status before -> after: CAP-17 IN-PROGRESS (three real calendars merged and answered correctly in a live run; not yet confirmed by the owner in the window)
+Code paths changed: `iris/calendar.py` (truncation instead of failure over 100 occurrences, `day`/`today`, `schedule_read_call`, `list_events_for_tool`), `iris/brain/engine.py` (host looks up schedule questions first), `tests/test_calendar.py`, `tests/test_schedule_questions.py` (new), `docs/CALENDAR.md`
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1533 run, OK (4 skipped); 17 desktop checks pass
+Live/manual test + device/provider: Dell; OpenRouter `nvidia/nemotron-3.5-lightning:free`; owner's three calendars (189 of 903 events kept; calendar 3 = ENGLISH 9, 4 events in the window). Before: "When do I wake up on Saturday?" -> "I don't have a configured wake-up schedule"; weekdays wrong ("Thu Dec 25"); sleep read as "4:00 AM to 12:00 PM". After: Saturday 06:30 wake-up, correct weekdays and local times, holiday to 10 January; 31-day listing returns 100 of 134 marked truncated
+Privacy/cost/permission impact: free model only; calendar data goes to the same provider as before; read-only
+Unresolved limitations: the free model still embellishes (guessed the train's purpose); schedule questions with no day word ("when do I usually sleep?") are left to the model; events do not name their calendar
+Next action: owner tries calendar questions in the window; then Phase 2 Gmail or Phase 3 finances, or faster spoken replies

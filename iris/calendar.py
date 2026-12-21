@@ -16,7 +16,8 @@ from iris.tools.workspace import _CREDENTIAL_TEXT_PATTERNS, _is_hidden_or_creden
 
 MAX_BYTES = 64 * 1024
 MAX_EVENTS = 500
-MAX_OCCURRENCES = 100
+MAX_OCCURRENCES = 100   # listed per request (earliest first); more are marked truncated
+MAX_COLLECTED = 1000    # generated before sorting; beyond this the request fails closed
 MAX_EXPANSION = 10000
 UTC = timezone.utc
 
@@ -361,15 +362,82 @@ def list_events(source: CalendarSource, period: str = 'upcoming', days: int = 7,
                     and candidate.astimezone(UTC) not in excluded
                     and (finish.astimezone(UTC) > lower.astimezone(UTC) or candidate.astimezone(UTC) >= lower.astimezone(UTC))):
                 output.append({'uid': event['UID'][1], 'title': title, 'location': location, 'all_day': all_day,
+                               # The free model got weekdays wrong when left to work them out (2026-12-20).
+                               'day': _day_name(candidate if all_day else candidate.astimezone(tz)),
                                'start': candidate.astimezone(UTC).isoformat(), 'end': finish.astimezone(UTC).isoformat(),
                                'start_local': candidate.astimezone(tz).isoformat(), 'end_local': finish.astimezone(tz).isoformat()})
-                if len(output) > MAX_OCCURRENCES:
-                    raise ValueError('Calendar result exceeds 100 occurrences; request a shorter window.')
+                if len(output) > MAX_COLLECTED:
+                    raise ValueError('Calendar result is too large; request a shorter window.')
             if not rule:
                 break
     output.sort(key=lambda e: (e['start'], e['uid']))
-    return {'events': output, 'timezone': source.zone, 'period': period,
-            'window_start': lower.isoformat(), 'window_end': upper.isoformat()}
+    result = {'events': output[:MAX_OCCURRENCES], 'timezone': source.zone, 'period': period,
+              'today': _day_name(local), 'window_start': lower.isoformat(), 'window_end': upper.isoformat()}
+    if len(output) > MAX_OCCURRENCES:
+        # Daily routines from several calendars fill 100 occurrences in about a month. The earliest
+        # 100 are returned and clearly marked, instead of no calendar at all.
+        result.update(truncated=True, total_occurrences=len(output),
+                      shown_until=output[MAX_OCCURRENCES - 1]['start_local'],
+                      note=(f'Only the first {MAX_OCCURRENCES} of {len(output)} occurrences are listed (up to '
+                            f'{output[MAX_OCCURRENCES - 1]["start_local"][:10]}). Do not say nothing happens after '
+                            'that; ask for a later date or a shorter period.'))
+    return result
+
+
+_DAY_NAMES = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
+_MONTH_NAMES = ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
+                'October', 'November', 'December')
+
+
+def _day_name(moment) -> str:
+    """'Saturday 26 December 2026', independent of the system locale."""
+    return f'{_DAY_NAMES[moment.weekday()]} {moment.day} {_MONTH_NAMES[moment.month - 1]} {moment.year}'
+
+
+# Schedule questions the free model answered without looking ("When do I wake up on Saturday?").
+_WEEKDAY = re.compile(r'\b(next\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b', re.I)
+_TODAY = re.compile(r'\b(?:today|tonight|this\s+(?:morning|afternoon|evening))\b', re.I)
+_TOMORROW = re.compile(r'\btomorrow\b', re.I)
+_WEEKEND = re.compile(r'\b(?:this\s+)?weekend\b', re.I)
+_NEXT_WEEK = re.compile(r'\bnext\s+week\b', re.I)
+_THIS_WEEK = re.compile(r'\b(?:this\s+week|coming\s+up|next\s+few\s+days|upcoming)\b', re.I)
+_SCHEDULE_CUE = re.compile(
+    r"\b(?:calendar|schedule[sd]?|plans?|busy|free|wake|waking|sleep|bed(?:time)?|class(?:es)?|lectures?|"
+    r"exams?|finals|trains?|flights?|trips?|appointments?|meetings?|events?|holidays?|happening|coming\s+up|"
+    r"what(?:['’]s|\s+is)\s+on|anything\s+on|when\s+do\s+i|what\s+time\s+do\s+i|am\s+i)\b", re.I)
+
+
+def schedule_read_call(text: str, zone: str, *, at: datetime | None = None):
+    """A calendar lookup for a plain schedule question, or None.
+
+    The host runs it before the model answers, so the model always has the right day's events
+    instead of deciding (often wrongly) whether to look. Picks today, tomorrow, a named weekday's
+    date, the weekend, the next 14 days or the next 7 days.
+    """
+    from iris.tools.models import RequestOrigin, ToolCall
+    if not (_SCHEDULE_CUE.search(text) or is_calendar_request(text)):
+        return None
+    tz = local_zone(zone)
+    local = (at or datetime.now(UTC)).astimezone(tz)
+    weekday = _WEEKDAY.search(text)
+    if weekday:
+        ahead = (_DAY_NAMES.index(weekday.group(2).capitalize()) - local.weekday()) % 7
+        if weekday.group(1) and ahead == 0:
+            ahead = 7
+        arguments = {'date': (local + timedelta(days=ahead)).date().isoformat()}
+    elif _TOMORROW.search(text):
+        arguments = {'period': 'tomorrow'}
+    elif _TODAY.search(text):
+        arguments = {'period': 'today'}
+    elif _WEEKEND.search(text):
+        arguments = {'period': 'upcoming', 'days': (6 - local.weekday()) % 7 + 1}
+    elif _NEXT_WEEK.search(text):
+        arguments = {'period': 'upcoming', 'days': 14}
+    elif _THIS_WEEK.search(text) or is_calendar_request(text):
+        arguments = {'period': 'upcoming', 'days': 7}
+    else:
+        return None  # e.g. "when do I usually sleep?": no day, leave it to the model
+    return ToolCall('calendar_list', arguments, RequestOrigin.USER)
 
 
 def is_calendar_request(text: str) -> bool:
@@ -387,5 +455,29 @@ def register_calendar(registry, source: CalendarSource):
                    ToolArgument('days', 'For upcoming: window in local days counting today, 1 to 31 (default 7).', ArgumentType.INTEGER, False),
                    ToolArgument('date', 'One specific local day, YYYY-MM-DD (e.g. "what\'s on Friday?"); overrides period.', ArgumentType.STRING, False)),
         local_only=True,
-    ), partial(list_events, source))
+    ), partial(list_events_for_tool, source))
     return registry
+
+
+def list_events_for_tool(source: CalendarSource, period: str = 'upcoming', days: int = 7, *,
+                         date: str | None = None, at: datetime | None = None) -> dict:
+    """list_events for the model: local times only, with a plain 'when' line per event.
+
+    With both UTC and local times the free model read "23:00 local" as "4:00 AM" (2026-12-20),
+    so the tool gives only the owner's local times. IRIS code that needs UTC calls list_events.
+    """
+    result = list_events(source, period, days, at=at, date=date)
+    events = []
+    for event in result['events']:
+        start, end = datetime.fromisoformat(event['start_local']), datetime.fromisoformat(event['end_local'])
+        if event['all_day']:
+            last = (end - timedelta(days=1)).date()
+            when = (f"{event['day']}, all day" if last <= start.date()
+                    else f"all day from {event['day']} to {_day_name(last)}")
+        else:
+            finish = f'{end:%H:%M}' if end.date() == start.date() else f'{end:%H:%M} on {_day_name(end)}'
+            when = f"{event['day']}, {start:%H:%M} to {finish}"
+        events.append({'when': when, 'title': event['title'], 'location': event['location'],
+                       'all_day': event['all_day'], 'start_local': event['start_local'],
+                       'end_local': event['end_local']})
+    return dict({key: value for key, value in result.items() if key != 'events'}, events=events)

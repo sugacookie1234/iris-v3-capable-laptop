@@ -47,6 +47,10 @@ includes it in error messages; reset it in Google Calendar if it ever leaks.
 | Owner's real feed (2026-12-20): 22 repeating events with `WKST=SU` (Google's Sunday week start) made the whole calendar unreadable | any `WKST` day is accepted, and multi-week intervals count weeks from that day |
 | Owner's second calendar: single occurrences edited in Google/Notion (`RECURRENCE-ID`) made the whole calendar unreadable | an edited occurrence replaces the series occurrence it names; one without its series, or with `RANGE`, still fails closed |
 | Same calendar: a repeating event whose first date is not one of its repeat days was rejected | allowed; only the repeat days are generated (as python-dateutil does) |
+| Three calendars of daily routines: a 31-day question failed ("more than 100 occurrences") | the earliest 100 are listed with `truncated`, `total_occurrences` and a note; over 1,000 still fails closed |
+| Free model on the owner's calendars: "When do I wake up on Saturday?" answered without looking | a plain schedule question (day word plus schedule word) is looked up by IRIS first (`schedule_read_call`), for the right day, before the model answers |
+| Free model gave wrong weekdays ("Thu 25 December") | each event carries its weekday (`day`), and the result says what `today` is |
+| Free model read a 23:00 local event from its UTC time as "4:00 AM" | the tool gives local times only, plus a plain `when` line; IRIS code needing UTC calls `list_events` |
 | Same feed: the sync kept every repeating series first, including ones that ended months ago, so the size limit pushed out current one-off events | a series whose `UNTIL` is before the 30-day window, or that starts after it, is dropped |
 
 Still by design: one event IRIS cannot read makes the whole calendar unavailable (fail closed), so a

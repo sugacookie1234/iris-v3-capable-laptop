@@ -41,7 +41,7 @@ from iris.tools import (
 )
 from iris.tools.workspace import direct_workspace_read_call, is_workspace_request
 from iris.tasks.tools import is_task_request
-from iris.calendar import is_calendar_request
+from iris.calendar import is_calendar_request, schedule_read_call
 from iris.briefing import is_briefing_request
 from iris.goals.tools import is_goal_request
 from iris.obsidian import is_obsidian_request
@@ -277,6 +277,13 @@ class IRISBrain:
         # Record-changing tools stay behind the explicit keyword gates above.
         open_reads = self._tool_executor is not None and not declines_tools(text)
         direct_read_call = direct_workspace_read_call(text)
+        if (direct_read_call is None and open_reads and not CHANGE_REQUEST.search(text)
+                and not (task_request or goal_request or obsidian_request or workspace_request or briefing_request)
+                and "calendar_list" in {spec.name for spec in self._tool_executor.specifications()
+                                        if set(spec.required_permissions) <= self._tool_permissions}):
+            # A plain schedule question: look up the right day first instead of trusting the model
+            # to decide (it answered "When do I wake up on Saturday?" without looking, 2026-12-20).
+            direct_read_call = schedule_read_call(text, getattr(self, "_timezone", None) or "America/Toronto")
         if self._tool_executor is not None:
             tool_specs = tuple(spec for spec in self._tool_executor.specifications()
                                if set(spec.required_permissions) <= self._tool_permissions and (
@@ -332,7 +339,8 @@ class IRISBrain:
                 ),
                 approve=self._tool_approval,
             )
-            call_id = "iris-direct-workspace-read"
+            call_id = ("iris-direct-calendar-read" if direct_read_call.name == "calendar_list"
+                       else "iris-direct-workspace-read")
             native_call = LLMToolCall(
                 call_id, direct_read_call.name, direct_read_call.arguments,
             )

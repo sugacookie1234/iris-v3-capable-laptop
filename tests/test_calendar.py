@@ -182,7 +182,15 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(set(p.name for p in self.root.iterdir()), {'calendar.ics'})
 
     def test_output_limits_origin_and_no_arbitrary_path_argument(self):
-        self.write(*(f'UID:{index}\nDTSTART:20260914T180000Z' for index in range(101)))
+        # More than 100 occurrences: the earliest 100 are listed and the result says it is cut off.
+        self.write(*(f'UID:{index}\nDTSTART:202609{15 + index // 50:02}T{index % 24:02}{index % 50 % 2 * 30:02}00Z'
+                     for index in range(101)))
+        result = list_events(self.source, 'upcoming', 7, at=self.at)
+        self.assertEqual((len(result['events']), result['truncated'], result['total_occurrences']), (100, True, 101))
+        self.assertEqual(result['events'], sorted(result['events'], key=lambda e: (e['start'], e['uid'])))
+        self.assertIn('Only the first 100 of 101', result['note'])
+        self.assertNotIn('truncated', list_events(self.source, 'upcoming', 1, at=self.at))
+        self.write(*(f'UID:{index}\nDTSTART:20260914T180000Z' for index in range(1001)))
         with self.assertRaises(ValueError):
             self.events()
         executor = ToolExecutor(register_calendar(ToolRegistry(), self.source))
