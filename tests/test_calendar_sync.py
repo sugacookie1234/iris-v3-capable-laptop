@@ -7,8 +7,10 @@ import unittest
 from zoneinfo import ZoneInfo
 
 from iris.calendar import CalendarSource, list_events
-from iris.calendar_sync import (CalendarSyncError, CalendarSyncer, FILE_NAME, MAX_LOCAL, configured_url,
-                                slim, sync)
+import urllib.error
+
+from iris.calendar_sync import (CalendarSyncError, CalendarSyncer, FILE_NAME, MAX_LOCAL, configured_links,
+                                configured_url, main, setting_name, slim, sync)
 from iris.terminal import load_config
 
 TODAY = date(2026, 12, 20)
@@ -137,6 +139,103 @@ class SyncTests(unittest.TestCase):
             status = syncer.sync_now()
         self.assertEqual(status["state"], "error")
         self.assertNotIn("private", status["message"])
+
+
+SECOND = """BEGIN:VCALENDAR\r
+VERSION:2.0\r
+X-WR-TIMEZONE:Asia/Ho_Chi_Minh\r
+BEGIN:VTIMEZONE\r
+TZID:America/Toronto\r
+BEGIN:STANDARD\r
+DTSTART:19701101T020000\r
+TZOFFSETFROM:-0400\r
+TZOFFSETTO:-0500\r
+END:STANDARD\r
+END:VTIMEZONE\r
+BEGIN:VEVENT\r
+DTSTART;TZID=America/Toronto:20261221T230000\r
+DTEND;TZID=America/Toronto:20261222T063000\r
+RRULE:FREQ=WEEKLY;BYDAY=SU,MO;WKST=SU\r
+UID:sleep@synthetic-routines\r
+SUMMARY:Sleep\r
+END:VEVENT\r
+END:VCALENDAR\r
+"""
+LINK_2 = "https://calendar.google.com/calendar/ical/routines%40example.com/private-fedcba9876543210/basic.ics"
+
+
+class SequenceOpener:
+    """Answers each request with the next body (or raises the next error)."""
+
+    def __init__(self, *answers):
+        self.answers, self.requests = list(answers), []
+
+    def open(self, request, timeout):
+        self.requests.append(request)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return io.BytesIO(answer)
+
+
+class MultipleCalendarTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_two_calendars_are_merged_into_one_readable_copy(self):
+        counts = sync([LINK, LINK_2], self.tmp.name, opener=SequenceOpener(FEED.encode(), SECOND.encode()), today=TODAY)
+        self.assertEqual((counts["calendars"], counts["events_in_feed"]), (2, 5))
+        text = (Path(self.tmp.name) / FILE_NAME).read_text(encoding="utf-8")
+        self.assertEqual(text.count("TZID:America/Toronto"), 1, "a shared time zone is written once")
+        self.assertEqual(text.count("X-WR-TIMEZONE"), 1, "the first calendar's header wins")
+        source = CalendarSource(self.tmp.name, FILE_NAME, "America/Toronto")
+        listed = list_events(source, "tomorrow", at=datetime(2026, 12, 20, 12, tzinfo=ZoneInfo("America/Toronto")))
+        self.assertEqual(sorted(e["title"] for e in listed["events"]),
+                         ["Sleep", "Supplier call with Northwind", "Weekly COMP 248 lecture"])
+
+    def test_a_failing_calendar_keeps_the_previous_copy_and_hides_links(self):
+        sync(LINK, self.tmp.name, opener=FakeOpener(), today=TODAY)
+        before = (Path(self.tmp.name) / FILE_NAME).read_bytes()
+        failing = SequenceOpener(FEED.encode(), urllib.error.URLError("down"))
+        with self.assertRaises(CalendarSyncError) as caught:
+            sync([LINK, LINK_2], self.tmp.name, opener=failing, today=TODAY)
+        self.assertTrue(str(caught.exception).startswith("Calendar 2:"))
+        for secret in ("private-0123456789abcdef", "private-fedcba9876543210"):
+            self.assertNotIn(secret, str(caught.exception))
+        self.assertEqual((Path(self.tmp.name) / FILE_NAME).read_bytes(), before)
+
+    def test_settings_for_numbered_calendars(self):
+        self.assertEqual(setting_name(1), "IRIS_CALENDAR_ICS_URL")
+        self.assertEqual(setting_name(2), "IRIS_CALENDAR_ICS_URL_2")
+        with self.assertRaises(ValueError):
+            setting_name(6)
+        env = {"IRIS_CALENDAR_ICS_URL": " ", "IRIS_CALENDAR_ICS_URL_2": LINK_2, "IRIS_CALENDAR_ICS_URL_3": LINK}
+        self.assertEqual(configured_links(env), {2: LINK_2, 3: LINK})
+        self.assertEqual(configured_url(env), LINK_2)
+
+    def test_only_a_second_calendar_still_makes_the_synced_copy_the_calendar(self):
+        config = load_config({"IRIS_PROVIDER_URL": "http://127.0.0.1:9", "IRIS_MODEL": "m",
+                              "IRIS_CALENDAR_ICS_URL_2": LINK_2})
+        self.assertEqual(config.calendar_path, FILE_NAME)
+
+    def test_list_shows_numbers_never_links(self):
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        output = io.StringIO()
+        with patch("iris.local_config.effective_environment",
+                   return_value={"IRIS_CALENDAR_ICS_URL": LINK, "IRIS_CALENDAR_ICS_URL_2": LINK_2}), \
+                redirect_stdout(output):
+            self.assertEqual(main(["--list"]), 0)
+        self.assertIn("1, 2", output.getvalue())
+        self.assertNotIn("private-", output.getvalue())
+
+    def test_out_of_range_number_is_refused_before_anything_is_saved(self):
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        with patch("iris.local_config.save_updates") as save, redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["--set-link", "9"]), 1)
+        save.assert_not_called()
 
 
 class CalendarPeriodTests(unittest.TestCase):

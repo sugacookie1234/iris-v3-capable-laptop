@@ -283,6 +283,12 @@ def _synced_calendar() -> tuple[str, str]:
     return str(DEFAULT_DIR), FILE_NAME
 
 
+def _calendar_link_set(env) -> bool:
+    """Any private iCal link (calendars 1-5) is saved."""
+    from iris.calendar_sync import configured_url
+    return configured_url(env) is not None
+
+
 def load_config(environ: Mapping[str, str] | None = None) -> ChatConfig:
     from iris.local_config import effective_environment
     env = effective_environment(environ)
@@ -403,9 +409,9 @@ def load_config(environ: Mapping[str, str] | None = None) -> ChatConfig:
         # A private iCal link (IRIS_CALENDAR_ICS_URL) is synced to .local/calendar/subscribed.ics,
         # which becomes the calendar unless an explicit calendar file is configured.
         calendar_path=(env.get("IRIS_CALENDAR_PATH", "").strip()
-                       or (_synced_calendar()[1] if env.get("IRIS_CALENDAR_ICS_URL", "").strip() else None)),
+                       or (_synced_calendar()[1] if _calendar_link_set(env) else None)),
         calendar_root=(env.get("IRIS_CALENDAR_ROOT", "").strip()
-                       or (_synced_calendar()[0] if env.get("IRIS_CALENDAR_ICS_URL", "").strip()
+                       or (_synced_calendar()[0] if _calendar_link_set(env)
                            and not env.get("IRIS_CALENDAR_PATH", "").strip() else None)
                        or env.get("IRIS_WORKSPACE_ROOT", "").strip() or None),
         goals_path=env.get("IRIS_GOALS_PATH", "").strip() or None,

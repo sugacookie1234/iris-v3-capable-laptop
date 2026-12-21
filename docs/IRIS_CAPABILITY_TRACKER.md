@@ -740,3 +740,15 @@ Live/manual test + device/provider: owner's real feed, 322 events: before, listi
 Privacy/cost/permission impact: none; only counts by month were inspected, no titles printed
 Unresolved limitations: one calendar link only; the owner's current events (sleep/wake blocks, finals) are on a different calendar; one unreadable event still blocks the whole calendar by design
 Next action: owner sets the secret link of the calendar that holds current events, or IRIS gains support for several links
+### 2026-12-20 Several calendar links, merged (Claude)
+
+Date: 2026-12-20
+Capability IDs: CAP-17
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Read up to five calendar links as one schedule`)
+Status before -> after: CAP-17 IN-PROGRESS (unchanged; owner's second link not yet set)
+Code paths changed: `iris/calendar_sync.py` (`setting_name`, `configured_links`, merged `slim`/`sync`, `--set-link N`, `--remove-link N`, `--list`), `iris/desktop/runtime.py` and `iris/mcp_server.py` (sync every link; the tools server previously would have overwritten the copy with calendar 1 only), `iris/terminal.py` (any link enables the synced calendar), `tests/test_calendar_sync.py`, `docs/CALENDAR.md`
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1525 run, OK (4 skipped)
+Live/manual test + device/provider: owner's calendar 1 still syncs (`--list` shows 1); merge tested on synthetic feeds only
+Privacy/cost/permission impact: links stored encrypted per number, never printed (`--list` shows numbers only, errors name the calendar number); a failing calendar keeps the previous copy rather than showing a schedule with a calendar missing
+Unresolved limitations: events do not record which calendar they came from; size limit (63 KB) is shared by all calendars; setup.bat still asks only for calendar 1
+Next action: owner adds the calendar holding the sleep/wake blocks with `--set-link 2`

@@ -10,7 +10,12 @@ IRIS uses (title, times, repeat rules, location). Descriptions, attendees, links
 details are dropped: less personal data on disk, and meeting passcodes cannot block the reader.
 The existing read-only calendar tool then reads that local file; it never touches the network.
 
-Usage:  .venv\\Scripts\\python.exe -m iris.calendar_sync      (one sync, prints counts only)
+Up to five calendars: calendar 1 is IRIS_CALENDAR_ICS_URL, calendars 2-5 IRIS_CALENDAR_ICS_URL_2..5.
+They are merged into the one local copy.
+
+Usage:  .venv\\Scripts\\python.exe -m iris.calendar_sync                 (one sync, prints counts only)
+        .venv\\Scripts\\python.exe -m iris.calendar_sync --set-link 2    (add or replace calendar 2)
+        .venv\\Scripts\\python.exe -m iris.calendar_sync --list          (which numbers are set)
 """
 from __future__ import annotations
 
@@ -40,9 +45,30 @@ class CalendarSyncError(RuntimeError):
     """A sync failure whose message never contains the private link."""
 
 
+MAX_CALENDARS = 5
+
+
+def setting_name(number: int) -> str:
+    """Calendar 1 keeps the original setting name; calendars 2-5 add a suffix."""
+    if not 1 <= number <= MAX_CALENDARS:
+        raise ValueError(f"Calendar number must be 1 to {MAX_CALENDARS}.")
+    return "IRIS_CALENDAR_ICS_URL" if number == 1 else f"IRIS_CALENDAR_ICS_URL_{number}"
+
+
+def configured_links(environment) -> dict[int, str]:
+    """{calendar number: link} for every saved link, in order."""
+    links = {}
+    for number in range(1, MAX_CALENDARS + 1):
+        value = str(environment.get(setting_name(number), "") or "").strip()
+        if value:
+            links[number] = value
+    return links
+
+
 def configured_url(environment) -> str | None:
-    value = str(environment.get("IRIS_CALENDAR_ICS_URL", "") or "").strip()
-    return value or None
+    """The first saved link (kept for callers that only need to know one is set)."""
+    links = configured_links(environment)
+    return next(iter(links.values()), None)
 
 
 def _validated(url: str) -> str:
@@ -99,13 +125,26 @@ def _event_date(lines: list[str], name: str) -> date | None:
     return None
 
 
-def slim(text: str, *, today: date | None = None) -> tuple[str, dict]:
-    """Return a minimal calendar within the window and size limit, plus counts."""
+def _lines(texts):
+    """All calendars' unfolded lines, each calendar closed so blocks never run across feeds."""
+    for text in texts:
+        yield from _unfold(text)
+        yield "END:VCALENDAR"
+
+
+def slim(text: str | list[str] | tuple[str, ...], *, today: date | None = None) -> tuple[str, dict]:
+    """Return one minimal calendar (several feeds merged) within the window and size limit."""
+    texts = [text] if isinstance(text, str) else list(text)
     today = today or datetime.now(timezone.utc).date()
     start, end = today - timedelta(days=PAST_DAYS), today + timedelta(days=FUTURE_DAYS)
     header, timezones, events, block, kind = [], [], [], None, None
+    seen_timezones: set[str] = set()
     in_alarm = False
-    for line in _unfold(text):
+    for line in _lines(texts):
+        if line.upper() == "END:VCALENDAR":
+            block = kind = None
+            in_alarm = False
+            continue
         if not line.strip():
             continue
         if line.upper() == "BEGIN:VALARM":  # reminders are not needed; drop the whole block
@@ -123,11 +162,19 @@ def slim(text: str, *, today: date | None = None) -> tuple[str, dict]:
         if block is not None:
             block.append(line)
             if line.upper() in ("END:VEVENT", "END:VTIMEZONE"):
-                (events if kind == "BEGIN:VEVENT" else timezones).append(block)
+                if kind == "BEGIN:VEVENT":
+                    events.append(block)
+                else:  # the same time zone from two calendars is written once
+                    tzid = next((item for item in block if item.upper().startswith("TZID")), "")
+                    if tzid not in seen_timezones:
+                        seen_timezones.add(tzid)
+                        timezones.append(block)
                 block = kind = None
             continue
-        if line.upper() not in ("BEGIN:VCALENDAR", "END:VCALENDAR") and name in ("VERSION", "PRODID", "CALSCALE", "X-WR-TIMEZONE"):
-            header.append(line)
+        if (line.upper() not in ("BEGIN:VCALENDAR", "END:VCALENDAR")
+                and name in ("VERSION", "PRODID", "CALSCALE", "X-WR-TIMEZONE")
+                and not any(item.split(":", 1)[0].split(";", 1)[0].upper() == name for item in header)):
+            header.append(line)  # first calendar's header wins
     kept, scanned = [], len(events)
     for event in events:
         rrule = next((line for line in event if line.upper().startswith("RRULE")), None)
@@ -167,15 +214,26 @@ def slim(text: str, *, today: date | None = None) -> tuple[str, dict]:
                     "dropped_for_size": len(kept) - len(chosen)}
 
 
-def sync(url: str, target_dir: str | os.PathLike[str] = DEFAULT_DIR, *, opener=None,
-         today: date | None = None) -> dict:
-    """Download, slim and atomically replace the local copy. Returns counts only."""
-    raw = download(url, opener=opener)
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = raw.decode("latin-1")
-    slimmed, counts = slim(text, today=today)
+def sync(url: str | list[str] | tuple[str, ...], target_dir: str | os.PathLike[str] = DEFAULT_DIR, *,
+         opener=None, today: date | None = None) -> dict:
+    """Download every calendar, merge, slim and atomically replace the local copy.
+
+    If any calendar fails, nothing is replaced (the previous copy stays) and the error names the
+    calendar by number only, so IRIS never silently shows a schedule with a calendar missing.
+    """
+    urls = [url] if isinstance(url, str) else list(url)
+    texts = []
+    for number, link in enumerate(urls, start=1):
+        try:
+            raw = download(link, opener=opener)
+        except CalendarSyncError as error:
+            raise CalendarSyncError(f"Calendar {number}: {error}" if len(urls) > 1 else str(error)) from None
+        try:
+            texts.append(raw.decode("utf-8-sig"))
+        except UnicodeDecodeError:
+            texts.append(raw.decode("latin-1"))
+    slimmed, counts = slim(texts, today=today)
+    counts["calendars"] = len(urls)
     directory = Path(target_dir)
     directory.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(prefix=".calendar-", suffix=".ics", dir=directory)
@@ -192,7 +250,7 @@ def sync(url: str, target_dir: str | os.PathLike[str] = DEFAULT_DIR, *, opener=N
 class CalendarSyncer:
     """Background sync at startup and every 30 minutes; failures are kept as a status message."""
 
-    def __init__(self, url: str, target_dir: str | os.PathLike[str] = DEFAULT_DIR,
+    def __init__(self, url: str | list[str], target_dir: str | os.PathLike[str] = DEFAULT_DIR,
                  interval_s: float = SYNC_INTERVAL_S) -> None:
         self._url, self._dir, self._interval = url, Path(target_dir), interval_s
         self._stop = threading.Event()
@@ -225,36 +283,51 @@ class CalendarSyncer:
 def main(argv=None) -> int:
     import argparse
     from iris.local_config import effective_environment, save_updates
-    parser = argparse.ArgumentParser(description="Sync the private iCal calendar link into IRIS.")
-    parser.add_argument("--set-link", action="store_true", help="Paste the private link (input hidden), save it encrypted, then sync.")
-    parser.add_argument("--remove-link", action="store_true", help="Forget the saved link and delete the local copy.")
+    parser = argparse.ArgumentParser(description="Sync private iCal calendar links into IRIS.")
+    parser.add_argument("--set-link", nargs="?", const=1, type=int, metavar="N",
+                        help=f"Paste calendar N's private link (1-{MAX_CALENDARS}, default 1; input hidden), "
+                             "save it encrypted, then sync.")
+    parser.add_argument("--remove-link", nargs="?", const=1, type=int, metavar="N",
+                        help="Forget calendar N's link (default 1), then sync the rest.")
+    parser.add_argument("--list", action="store_true", help="Show which calendar numbers have a link (never the links).")
     args = parser.parse_args(argv)
-    if args.remove_link:
-        save_updates({"IRIS_CALENDAR_ICS_URL": ""})
-        (DEFAULT_DIR / FILE_NAME).unlink(missing_ok=True)
-        print("Calendar link removed and the local copy deleted.")
+    try:
+        for number in (args.set_link, args.remove_link):
+            if number is not None:
+                setting_name(number)
+    except ValueError as error:
+        print(error)
+        return 1
+    if args.list:
+        numbers = sorted(configured_links(effective_environment()))
+        print("Calendars with a saved link: " + (", ".join(map(str, numbers)) if numbers else "none"))
         return 0
-    if args.set_link:
+    if args.remove_link is not None:
+        save_updates({setting_name(args.remove_link): ""})
+        print(f"Calendar {args.remove_link} link removed.")
+    if args.set_link is not None:
         from getpass import getpass
-        link = getpass("Private iCal link (hidden while you paste): ").strip()
+        link = getpass(f"Private iCal link for calendar {args.set_link} (hidden while you paste): ").strip()
         try:
             _validated(link)
         except CalendarSyncError as error:
             print(error)
             return 1
-        save_updates({"IRIS_CALENDAR_ICS_URL": link})
-        print("Link saved for your Windows account (encrypted). Syncing now...")
-    url = configured_url(effective_environment())
-    if not url:
-        print("No calendar link configured. Add IRIS_CALENDAR_ICS_URL in IRIS settings (run setup.bat).")
-        return 1
+        save_updates({setting_name(args.set_link): link})
+        print(f"Calendar {args.set_link} link saved for your Windows account (encrypted). Syncing now...")
+    links = configured_links(effective_environment())
+    if not links:
+        (DEFAULT_DIR / FILE_NAME).unlink(missing_ok=True)
+        print("No calendar link configured; the local copy is deleted. "
+              "Add one with: .venv\\Scripts\\python.exe -m iris.calendar_sync --set-link")
+        return 0 if args.remove_link is not None else 1
     try:
-        result = sync(url)
+        result = sync(list(links.values()))
     except CalendarSyncError as error:
         print("Calendar sync failed:", error)
         return 1
-    print(f"Calendar synced: kept {result['events_kept']} of {result['events_in_feed']} events "
-          f"(dropped {result['dropped_for_size']} distant events for size).")
+    print(f"Calendar synced ({', '.join(f'calendar {n}' for n in links)}): kept {result['events_kept']} "
+          f"of {result['events_in_feed']} events (dropped {result['dropped_for_size']} distant events for size).")
     return 0
 
 

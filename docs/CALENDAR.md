@@ -27,6 +27,11 @@ exceed the reader's 64 KiB limit.
    saved encrypted for your Windows account as `IRIS_CALENDAR_ICS_URL` and synced immediately;
    only event counts are printed. `setup.bat` also asks for it (blank keeps, `none` removes).
 3. Restart IRIS. `--remove-link` forgets the link and deletes the local copy.
+4. More calendars (up to five): `--set-link 2` (then `3`, `4`, `5`) saves each calendar's own
+   secret link as `IRIS_CALENDAR_ICS_URL_2` and so on. All are merged into the one local copy, so
+   IRIS sees one combined schedule. `--list` shows which numbers are set (never the links);
+   `--remove-link 2` removes one. If any calendar fails to download, the previous copy is kept
+   and the error names the calendar by number only.
 
 The link is a credential: anyone holding it can read the calendar. IRIS never prints, logs or
 includes it in error messages; reset it in Google Calendar if it ever leaks.
@@ -43,7 +48,9 @@ includes it in error messages; reset it in Google Calendar if it ever leaks.
 | Same feed: the sync kept every repeating series first, including ones that ended months ago, so the size limit pushed out current one-off events | a series whose `UNTIL` is before the 30-day window, or that starts after it, is dropped |
 
 Still by design: one event IRIS cannot read makes the whole calendar unavailable (fail closed), so a
-wrong partial list is never shown. Each Google calendar has its own secret link; IRIS reads one.
+wrong partial list is never shown. Each Google calendar has its own secret link; IRIS reads up to
+five (step 4). Calendars shared by someone else may not offer a secret address; Notion's own
+databases (Timetable, Assignments) have no iCal link at all.
 
 ## Verification
 

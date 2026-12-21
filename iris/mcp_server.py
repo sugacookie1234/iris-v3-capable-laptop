@@ -170,11 +170,11 @@ def main() -> int:
     from iris.local_temp import keep_temp_local
     keep_temp_local()
     # Keep the private-iCal calendar copy fresh while Claude Code uses IRIS's tools.
-    from iris.calendar_sync import CalendarSyncer, configured_url
+    from iris.calendar_sync import CalendarSyncer, configured_links
     from iris.local_config import effective_environment
-    calendar_url = configured_url(effective_environment())
-    if calendar_url:
-        CalendarSyncer(calendar_url).start()
+    calendar_links = list(configured_links(effective_environment()).values())
+    if calendar_links:  # all calendars, merged, or this would overwrite the copy with calendar 1 only
+        CalendarSyncer(calendar_links).start()
     # MCP stdio is UTF-8 with "\n" line ends; Windows pipes otherwise default to the
     # ANSI code page (cp1252), which turns quotes and dashes into U+FFFD for the client.
     sys.stdin.reconfigure(encoding="utf-8", errors="replace")

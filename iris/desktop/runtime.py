@@ -146,11 +146,12 @@ class DesktopRuntime:
         with self._autonomy_lock:
             if not self._closed:
                 self.autonomy.start()
-        # Private iCal link: keep .local/calendar/subscribed.ics fresh (startup, then every 30 min).
-        from iris.calendar_sync import CalendarSyncer, configured_url
-        url = configured_url(self.settings)
-        if url and getattr(self, "calendar_sync", None) is None and not self._closed:
-            self.calendar_sync = CalendarSyncer(url)
+        # Private iCal links (up to five, merged): keep .local/calendar/subscribed.ics fresh
+        # (startup, then every 30 min).
+        from iris.calendar_sync import CalendarSyncer, configured_links
+        links = list(configured_links(self.settings).values())
+        if links and getattr(self, "calendar_sync", None) is None and not self._closed:
+            self.calendar_sync = CalendarSyncer(links)
             self.calendar_sync.start()
 
     def close(self):
