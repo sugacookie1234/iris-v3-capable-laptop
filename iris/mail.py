@@ -109,6 +109,11 @@ def configured_accounts(environment) -> dict[int, MailAccount]:
 # --- connection --------------------------------------------------------------------------
 
 def _connect(account: MailAccount, factory=None):
+    from iris.security.guard import LockdownActive, ensure_not_locked
+    try:
+        ensure_not_locked(f"{account.label}'s mail server")
+    except LockdownActive as locked:
+        raise MailError(str(locked)) from None
     factory = factory or (lambda host, port: imaplib.IMAP4_SSL(
         host, port, ssl_context=ssl.create_default_context(), timeout=15))
     try:
@@ -465,7 +470,12 @@ def is_mail_request(text: str) -> bool:
 
 def _prepare_draft(arguments):
     """Show the owner exactly what will be saved before approving (pure; no network)."""
-    lines = ["Save an email DRAFT (it will not be sent):",
+    from iris.security.guard import SecretLeakBlocked, guard_outgoing
+    try:  # a draft sits on the mail provider's servers: no saved secret may go into one
+        guard_outgoing(" ".join(str(arguments.get(k, "")) for k in ("to", "subject", "body")), "an email draft")
+    except SecretLeakBlocked as blocked:
+        raise ValueError(str(blocked)) from None
+    lines =["Save an email DRAFT (it will not be sent):",
              f"  To: {arguments.get('to', '')}", f"  Subject: {arguments.get('subject', '')}"]
     if arguments.get("account"):
         lines.append(f"  From: account {arguments['account']}")

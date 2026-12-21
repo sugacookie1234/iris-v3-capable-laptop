@@ -34,6 +34,11 @@ def voice_request(settings, text):
     text = normalize_tts_text(text)
     if not text:
         raise ValueError('No spoken words remain after removing vocal directions.')
+    from iris.security.guard import SecretLeakBlocked, guard_outgoing
+    try:
+        guard_outgoing(text, 'Fish Audio (voice)')
+    except SecretLeakBlocked as blocked:
+        raise ValueError(str(blocked)) from None
     return urllib.request.Request('https://api.fish.audio/v1/tts', method='POST',
         data=json.dumps({'text': text, 'reference_id': settings.get('IRIS_FISH_VOICE_ID',
                         '41f0953d7a6b4c078445c7e65d620eeb'), 'format': 'mp3',

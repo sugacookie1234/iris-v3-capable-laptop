@@ -74,6 +74,34 @@ class DesktopCommands:
             raise ActionFailure(reason)
         return result.value
 
+    def _lockdown(self, reason):
+        """Contain first, explain after: seal every saved secret and stop all connectors.
+
+        Unlocking is deliberately not a voice command: anyone in the room can speak, so it needs
+        the owner at the keyboard (python -m iris.security --unlock).
+        """
+        from iris.security.guard import lockdown
+        result = lockdown(reason)
+        steps = '\n'.join('- ' + step for step in result['rotate']) or '- Nothing needed changing.'
+        return self.answer(
+            f"Lockdown in effect. I've sealed {len(result['sealed'])} saved secrets, so my model, mail, "
+            "calendar and voice connections are stopped. Nothing was deleted.\n"
+            f"If something leaked, change these:\n{steps}\n"
+            "When you're satisfied, unlock at the keyboard: python -m iris.security --unlock, then restart me.",
+            "Lockdown in effect, sir. All saved secrets are sealed and my outside connections are stopped. "
+            "The steps to change anything that leaked are on screen.")
+
+    def _security_status(self):
+        from iris.security.guard import incidents, lockdown_status
+        state, recent = lockdown_status(), incidents(limit=5)
+        lines = [f"Lockdown: active since {state['since']} ({state['reason']})." if state else 'Lockdown: off.']
+        lines += [f"{entry['at']}: {entry['kind'].replace('_', ' ')}"
+                  + (f" ({entry.get('channel')})" if entry.get('channel') else '') for entry in recent]
+        if not recent:
+            lines.append('No security incidents recorded.')
+        return self.answer('\n'.join(lines), lines[0] + (f' {len(recent)} recent incidents are on screen.' if recent else
+                                                       ' No incidents recorded.'))
+
     @staticmethod
     def answer(text, spoken=None, **details):
         return {'reply': text, 'spoken_reply': spoken or text, 'route': 'LOCAL', **details}
@@ -82,6 +110,12 @@ class DesktopCommands:
         command = normalize(text)
         launch = re.fullmatch(r'(?:open|launch|start) (?:the )?(.+)', command)
         try:
+            if command in {'lock down', 'lockdown', 'security lockdown', 'emergency lockdown', 'lock everything down',
+                           'go into lockdown', 'initiate lockdown'}:
+                return self._lockdown(f'Owner said: "{text.strip()[:120]}"')
+            if command in {'security status', "what's the security status", 'what is the security status',
+                           'any security incidents', 'show security incidents'}:
+                return self._security_status()
             if launch and launch[1] in APPS:
                 return self._app(APPS[launch[1]])
             if command in {'open my workspace', 'open my workspace folder', 'open the workspace folder'}:

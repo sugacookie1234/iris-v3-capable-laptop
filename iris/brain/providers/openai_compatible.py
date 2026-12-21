@@ -157,6 +157,12 @@ class OpenAICompatibleProvider:
             "max_tokens": request.options.max_tokens,
             "stream": False,
         }
+        # Nothing that contains one of the owner's saved secrets leaves the laptop.
+        from iris.security.guard import SecretLeakBlocked, guard_outgoing
+        try:
+            guard_outgoing(json.dumps(payload["messages"], ensure_ascii=False), "the AI model")
+        except SecretLeakBlocked as blocked:
+            raise self._error(str(blocked)) from None
         if request.web_search:
             if self._base_url != "https://openrouter.ai/api":
                 raise self._error("Web search requires the configured OpenRouter endpoint.")

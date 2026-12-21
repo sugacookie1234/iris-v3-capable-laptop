@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from iris.security.guard import child_environment
 
 
 _SCRIPT = r"""$ErrorActionPreference = 'Stop'
@@ -30,7 +31,7 @@ def notify(title: str, body: str) -> bool:
     try:
         result = subprocess.run(
             ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', _SCRIPT],
-            input=payload, text=True, encoding='utf-8', timeout=20,
+            input=payload, text=True, encoding='utf-8', timeout=20, env=child_environment(),
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )

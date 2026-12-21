@@ -21,6 +21,7 @@ from iris.integrations.ufo_notepad import validated_text
 from iris.tools import (ToolRegistry, ToolExecutor, ToolSpec, ToolArgument, ArgumentType,
     AuthorityContext, AuthorityLevel, ToolCall, RequestOrigin, ResultStatus)
 from iris.tools.evidence import result_summary
+from iris.security.guard import child_environment
 
 
 def sha(data):
@@ -104,7 +105,8 @@ class NativeNotepad:
         k.QueryFullProcessImageNameW.restype = wintypes.BOOL
 
     def launch(self, plan):
-        return subprocess.Popen([plan.executable, plan.path], shell=False, close_fds=True)
+        return subprocess.Popen([plan.executable, plan.path], shell=False, close_fds=True,
+                                env=child_environment())
 
     def observe(self, process, plan):
         if process.poll() is not None:

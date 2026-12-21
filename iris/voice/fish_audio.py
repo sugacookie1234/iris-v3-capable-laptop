@@ -28,6 +28,7 @@ from urllib.request import Request, urlopen
 from iris.voice.adapters import VoiceBackendError
 from iris.voice.protocols import AudioSink, LocalSpeechSynthesizer
 from iris.voice.delivery import clean_delivery_text
+from iris.security.guard import child_environment
 
 
 FISH_AUDIO_TTS_URL = "https://api.fish.audio/v1/tts"
@@ -721,6 +722,7 @@ class WindowsInteropAudioSink:
             self._process = subprocess.Popen(
                 command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 stdin=subprocess.PIPE if backend == "powershell" else subprocess.DEVNULL,
+                env=child_environment(),
             )
             if backend == "powershell":
                 communicated = self._process.communicate(input=windows_path + "\n", timeout=self.timeout_seconds)
@@ -1033,6 +1035,7 @@ def _convert_to_windows_path(path: str, converter: str | None = None, timeout: f
     try:
         result = subprocess.run(
             [converter, "-w", path], check=True, capture_output=True, text=True, timeout=timeout,
+            env=child_environment(),
         )
     except subprocess.TimeoutExpired:
         raise
@@ -1065,7 +1068,7 @@ def _windows_local_temp_directory(player: str, converter: str | None = None,
         )
     result = subprocess.run(
         [player, "-I", "-c", _WINDOWS_AUDIO_SCRIPT, "temp"],
-        capture_output=True, text=True, timeout=timeout,
+        capture_output=True, text=True, timeout=timeout, env=child_environment(),
     )
     if result.returncode != 0:
         raise LocalPlaybackError(
@@ -1115,7 +1118,7 @@ def _windows_local_temp_directory_powershell(powershell: str, converter: str | N
     try:
         result = subprocess.run(
             [powershell, "-NoProfile", "-NonInteractive", "-Command", _POWERSHELL_TEMP_SCRIPT],
-            capture_output=True, text=True, timeout=timeout,
+            capture_output=True, text=True, timeout=timeout, env=child_environment(),
         )
         if result.returncode == 0:
             candidate = result.stdout.strip()
@@ -1131,7 +1134,7 @@ def _windows_local_temp_directory_powershell(powershell: str, converter: str | N
         try:
             result = subprocess.run(
                 ["cmd.exe", "/c", "echo", "%TEMP%"],
-                capture_output=True, text=True, timeout=timeout,
+                capture_output=True, text=True, timeout=timeout, env=child_environment(),
             )
             if result.returncode == 0:
                 candidate = result.stdout.strip()

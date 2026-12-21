@@ -24,6 +24,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def _fish_transcribe(settings, audio):
     from iris.usage import default_usage, ProviderLimitError
+    from iris.security.guard import LockdownActive, ensure_not_locked
+    try:
+        ensure_not_locked('Fish Audio (speech recognition)')
+    except LockdownActive as locked:
+        raise FishRecognitionError(str(locked)) from None  # falls back to local Whisper
     try:
         with default_usage().reserve("fish_asr"):
             return _fish_transcribe_reserved(settings, audio)

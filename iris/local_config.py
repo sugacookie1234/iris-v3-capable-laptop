@@ -153,9 +153,16 @@ def effective_environment(environ: Mapping[str, str] | None = None) -> dict[str,
 
 
 def activate_saved_configuration() -> None:
-    """Populate process defaults for legacy voice/storage consumers of os.environ."""
-    for key, value in read_saved().items():
+    """Populate process defaults for legacy voice/storage consumers of os.environ.
+
+    Secrets copied here are kept out of programs IRIS starts (iris.security.child_environment)
+    and registered with the outgoing guard.
+    """
+    saved = read_saved()
+    for key, value in saved.items():
         os.environ.setdefault(key, value)
+    from iris.security.guard import register_settings
+    register_settings(saved)
 
 
 def save_updates(updates: Mapping[str, str], path: Path | None = None) -> None:

@@ -85,16 +85,17 @@ class IrisTools:
     def _approval(plan):
         """Who approves a record change.
 
-        Interactive Claude Code: its per-call permission prompt already asked the owner.
-        IRIS (Claude Code edition): Claude Code runs non-interactively, so the change is shown in
-        the IRIS window through the approval bridge, and anything but an explicit yes is a no.
+        Only the owner, in the IRIS window, through the approval bridge; anything but an
+        explicit yes is a no. Without the bridge (an ordinary Claude Code session) changes are
+        refused: Claude Code's own permission prompt does not appear in auto or bypass modes,
+        so it cannot stand in for the owner (tightened 2026-12-20).
         """
         from iris.tools import Approval
         url, token = os.environ.get("IRIS_APPROVAL_URL"), os.environ.get("IRIS_APPROVAL_TOKEN")
         if url and token:
             from iris.claude_code.approvals import ask_owner
             return Approval(plan.id, ask_owner(url, token, describe_change(plan)))
-        return Approval(plan.id, True)
+        return Approval(plan.id, False)
 
     def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         from iris.tools import Approval, AuthorityContext, RequestOrigin, ResultStatus, ToolCall

@@ -7,6 +7,9 @@ import sys
 import tempfile
 import unittest
 
+from unittest.mock import patch
+
+from iris.claude_code.approvals import ApprovalBridge
 from iris.mcp_server import DATA_NOTICE, IrisTools, handle
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,8 +47,19 @@ class McpHandlerTests(unittest.TestCase):
         self.assertIn("owner must approve", tools["tasks_create"]["description"])
         self.assertEqual(tools["tasks_create"]["inputSchema"]["type"], "object")
 
+    def test_changes_need_the_owner_in_the_iris_window(self):
+        with patch.dict(os.environ, {"IRIS_APPROVAL_URL": "", "IRIS_APPROVAL_TOKEN": ""}):
+            refused = self.ask("tools/call", {"name": "tasks_create", "arguments": {"title": "Call the bank"}})
+        self.assertTrue(refused["result"]["isError"])
+        self.assertFalse((Path(self.tmp.name) / "tasks.sqlite3").exists()
+                         and "Call the bank" in self.ask("tools/call", {"name": "tasks_list", "arguments": {}})
+                         ["result"]["content"][0]["text"])
+
     def test_create_then_list_uses_the_data_folder(self):
-        created = self.ask("tools/call", {"name": "tasks_create", "arguments": {"title": "Call the bank"}})
+        bridge = ApprovalBridge(lambda summary: True)  # the owner approves in the IRIS window
+        self.addCleanup(bridge.close)
+        with patch.dict(os.environ, bridge.environment()):
+            created = self.ask("tools/call", {"name": "tasks_create", "arguments": {"title": "Call the bank"}})
         self.assertFalse(created["result"]["isError"])
         listed = self.ask("tools/call", {"name": "tasks_list", "arguments": {}})["result"]["content"][0]["text"]
         self.assertTrue(listed.startswith(DATA_NOTICE))
@@ -89,6 +103,9 @@ class McpStdioTests(unittest.TestCase):
             env = {key: value for key, value in os.environ.items()
                    if key not in ("PYTHONIOENCODING", "PYTHONUTF8")}
             env.update(IRIS_MCP_DATA_DIR=data, PYTHONUTF8="0")
+            bridge = ApprovalBridge(lambda summary: True)  # the owner approves the create
+            self.addCleanup(bridge.close)
+            env.update(bridge.environment())
             lines = [
                 {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                  "params": {"name": "tasks_create", "arguments": {"title": title}}},

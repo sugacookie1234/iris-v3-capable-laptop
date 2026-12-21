@@ -122,8 +122,13 @@ class DesktopAppTests(unittest.TestCase):
         with patch.object(browser, 'chrome_path', return_value='C:/Chrome/chrome.exe'), \
              patch.object(browser.subprocess, 'Popen') as launch:
             self.assertTrue(browser.open_chrome('https://example.com/?x=a&y=b'))
-            launch.assert_called_once_with(['C:/Chrome/chrome.exe', '--new-window',
-                                           'https://example.com/?x=a&y=b'], close_fds=True)
+            launch.assert_called_once()
+            self.assertEqual(launch.call_args.args[0], ['C:/Chrome/chrome.exe', '--new-window',
+                                                         'https://example.com/?x=a&y=b'])
+            self.assertTrue(launch.call_args.kwargs['close_fds'])
+            # Chrome gets IRIS's environment without any saved secret.
+            from iris.security.guard import is_secret_setting
+            self.assertFalse(any(is_secret_setting(name) for name in launch.call_args.kwargs['env']))
 
     def test_no_other_browser_fallback_or_local_file_launch(self):
         with patch.object(browser, 'chrome_path', return_value=None), \

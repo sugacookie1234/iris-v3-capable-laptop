@@ -43,6 +43,8 @@ class BusyError(RuntimeError):
 class DesktopRuntime:
     def __init__(self, settings=None, data_dir=None, brain=None):
         self.settings = effective_environment() if settings is None else dict(settings)
+        from iris.security.guard import register_settings
+        register_settings(self.settings)  # the outgoing guard knows the owner's real secrets
         self.data_dir = Path(data_dir or ROOT / '.local')
         self.data_dir.mkdir(parents=True, exist_ok=True)
         from iris.generalist.orchestration import Orchestrator

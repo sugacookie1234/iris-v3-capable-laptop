@@ -88,7 +88,12 @@ class _NoInsecureRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def download(url: str, *, timeout: float = 20.0, opener=None) -> bytes:
-    request = urllib.request.Request(_validated(url), headers={"User-Agent": "IRIS calendar sync",
+    from iris.security.guard import LockdownActive, ensure_not_locked
+    try:
+        ensure_not_locked("the calendar host")
+    except LockdownActive as locked:
+        raise CalendarSyncError(str(locked)) from None
+    request =urllib.request.Request(_validated(url), headers={"User-Agent": "IRIS calendar sync",
                                                               "Accept": "text/calendar"})
     opener = opener or urllib.request.build_opener(_NoInsecureRedirect())
     try:

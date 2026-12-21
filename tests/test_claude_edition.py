@@ -192,7 +192,8 @@ class ApprovalBridgeTests(unittest.TestCase):
         with patch.dict(os.environ, bridge.environment()):
             self.assertFalse(IrisTools._approval(Plan).approved)
         with patch.dict(os.environ, {"IRIS_APPROVAL_URL": "", "IRIS_APPROVAL_TOKEN": ""}):
-            self.assertTrue(IrisTools._approval(Plan).approved)  # interactive Claude Code asks itself
+            # No IRIS window to ask the owner: refused (Claude Code's prompt is absent in auto modes).
+            self.assertFalse(IrisTools._approval(Plan).approved)
 
 
 class FreeOnlyTests(unittest.TestCase):

@@ -10,6 +10,7 @@ import time
 
 from iris.desktop.windows_controls import _windows_directory
 from iris.tools.limited_process import run_limited
+from iris.security.guard import child_environment
 
 
 class UnsupportedTarget(RuntimeError):
@@ -42,7 +43,7 @@ class WindowsAutomation:
             'explorer':[str(windows/'explorer.exe'),'/n,',str(path)]}
         if app not in commands or (app != 'calculator' and not isinstance(path,Path)):
             raise ValueError('Unknown launch target.')
-        subprocess.Popen(commands[app],shell=False,close_fds=True)
+        subprocess.Popen(commands[app],shell=False,close_fds=True,env=child_environment())
 
     def open_notepad(self, path):
         # Path's random workspace prefix must be in the filename, not just the directory.

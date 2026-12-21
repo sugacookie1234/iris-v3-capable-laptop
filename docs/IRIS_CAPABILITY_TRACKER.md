@@ -788,3 +788,15 @@ Live/manual test + device/provider: none yet; owner sets up accounts with `--set
 Privacy/cost/permission impact: free (IMAP, Python standard library, no downloads); app passwords stored encrypted (DPAPI), never printed; read-only fetches; drafts need approval; no sending code; email text reaches the model provider when IRIS answers about it (free OpenRouter models may log prompts)
 Unresolved limitations: Microsoft 365 school mail needs OAuth (not built); school Google depends on the school allowing app passwords; inbox only (not other folders); no monitoring of new mail yet (Watchtower)
 Next action: owner adds personal Gmail; then Microsoft OAuth sign-in and "did X reply?" checks
+### 2026-12-20 Security review: leak guard, clean environments, lockdown protocol (Claude)
+
+Date: 2026-12-20
+Capability IDs: CAP-04, CAP-17, CAP-18
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Guard secrets from leaving and add a lockdown protocol`)
+Status before -> after: unchanged statuses; security controls added (automated tests)
+Code paths changed: `iris/security/guard.py` and `iris/security/__main__.py` (new), `iris/brain/providers/openai_compatible.py`, `iris/desktop/server.py`, `iris/desktop/recognition.py`, `iris/mail.py`, `iris/calendar_sync.py` (outgoing guard / lockdown check), `iris/desktop/browser.py`, `iris/integrations/notepad_pilot.py`, `iris/integrations/ui_automation.py`, `iris/desktop/notification_alerts.py`, `iris/voice/fish_audio.py` (clean environments), `iris/local_config.py`, `iris/desktop/runtime.py` (register secrets), `iris/desktop/commands.py` ("lock down", "security status"), `iris/mcp_server.py` (no changes without the owner), tests (`test_security_guard.py` new; `test_mcp_server.py`, `test_claude_edition.py`, `test_desktop_app.py` updated), `docs/SECURITY_PROTOCOLS.md` (new)
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1558 run, OK (4 skipped)
+Live/manual test + device/provider: `python -m iris.security --status` on the Dell -> lockdown off, 0 incidents; git history scanned clean of real keys; BitLocker reported off on C: and D:
+Privacy/cost/permission impact: removes a path where Claude Code in auto mode could change owner records; no new services; free
+Unresolved limitations: BitLocker off (owner action); a calendar secret link sits in a Claude Code transcript (owner should reset it); free model providers may log prompts; guard knows only saved secrets
+Next action: owner turns on BitLocker and resets the shared calendar link; choose a free alert channel for phone notifications

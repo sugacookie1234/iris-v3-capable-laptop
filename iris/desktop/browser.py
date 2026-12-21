@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 from urllib.parse import urlsplit
+from iris.security.guard import child_environment
 
 
 def chrome_path():
@@ -33,7 +34,7 @@ def open_chrome(url):
     executable = chrome_path()
     if not executable:
         raise RuntimeError('Google Chrome was not found. Install Chrome to use browser mode or source links.')
-    subprocess.Popen([executable, '--new-window', url], close_fds=True)
+    subprocess.Popen([executable, '--new-window', url], close_fds=True, env=child_environment())
     return True
 
 
