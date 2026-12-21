@@ -75,7 +75,8 @@ def build_capabilities(config, settings, desktop_specs=(), brain_specs=(), permi
             'workflows': [{'name': definition.name, 'tools': [step.tool_name for step in definition.steps],
                            'status': 'registered', 'live_verified': False} for definition in workflows]},
         'limitations': ['No general screen clicking or arbitrary shell commands.',
-            'Email and Google account connectors are not connected.',
+            'Email: search, read and approved drafts only, for accounts set up with python -m iris.mail; '
+            'IRIS never sends email. Other Google account connectors are not connected.',
             'Desktop chat cannot send SMS or place calls; the phone bridge has separate setup.',
             'Configured does not mean reachable, installed, funded or live-verified.',
             'Reading this inventory grants no permissions.']}

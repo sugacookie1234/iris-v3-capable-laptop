@@ -86,8 +86,10 @@ class DesktopRuntime:
             '"Start my workspace" opens Chrome, Obsidian and the workspace folder. These commands '
             'run in a local dispatcher; your generated text cannot execute them. Only claim an action '
             'occurred when its result is present in conversation history. A launch request is not proof '
-            'that a window appeared. Email, Google services, arbitrary shell commands and general '
-            'screen clicking are not connected. Never claim those actions succeeded. '
+            'that a window appeared. Email works only through the mail tools when accounts are set up: '
+            'search, read and save drafts the owner approves; IRIS never sends email. Other Google services, '
+            'arbitrary shell commands and general screen clicking are not connected. Never claim those '
+            'actions succeeded. '
             'Reasoning is selected automatically from each request; the user can also explicitly ask for the council. '
             'The screen has weather and market widgets. You cannot inspect their current values from this context; '
             'the user can say weather update or market update for their sourced readings. '
@@ -1024,7 +1026,7 @@ class DesktopRuntime:
                     'time. Reminders appear 15 minutes before task deadlines; goal dates use 09:00 local. '
                     'The notebook creates organized Markdown notes and can add/update IRIS sections in '
                     'existing notes or move them when the user supplies exact paths. Local task and goal '
-                    'tool writes have standing permission. Email and general screen automation remain unavailable.\n'
+                    'tool writes have standing permission. Sending email and general screen automation remain unavailable.\n'
                 ) + ('' if enabled else self.autonomy.context(text))
             else:
                 self.brain._runtime_context = self._base_context + ' Local task and goal writes ask for confirmation. Automatic organization is paused.'

@@ -40,7 +40,7 @@ Do not use a single ambiguous “done” marker. `TESTED` and `LIVE-VERIFIED` re
 | CAP-15 | Welcome Home Scene Engine | DESIGNED | M2 | Real clap → apps → truthful briefing → voice → follow-up |
 | CAP-16 | ChatGPT memory import review | DESIGNED | M3 | Local parser, dedupe, sensitive review, rollback, no Git leakage |
 | CAP-17 | Calendar connection | DESIGNED | M4 | Real read, stale-data logic, scopes, source consistency |
-| CAP-18 | School email monitor and drafts | DESIGNED | M4/M5 | Authenticated thread retrieval, draft only, reply detection |
+| CAP-18 | School email monitor and drafts | IN-PROGRESS | M4/M5 | Authenticated thread retrieval, draft only, reply detection |
 | CAP-19 | Notion data integration | DESIGNED | M4 | Approved page reads; bounded writes and permission checks |
 | CAP-20 | Spotify/local playlist control | DESIGNED | M2/M4 | Real player/device response, unavailable-path fallback |
 | CAP-21 | Governed general Windows/browser control | IN-PROGRESS | M4/M7 | Fixed app/folder launch and CoreAudio volume adapter slice is implemented with approval/verification tests; general screen control and actual OMEN launch/volume-change acceptance remain outstanding. See [validation](VALIDATION.md). |
@@ -776,3 +776,15 @@ Live/manual test + device/provider: Dell; OpenRouter `nvidia/nemotron-3.5-lightn
 Privacy/cost/permission impact: free model only; calendar data goes to the same provider as before; read-only
 Unresolved limitations: the free model still embellishes (guessed the train's purpose); schedule questions with no day word ("when do I usually sleep?") are left to the model; events do not name their calendar
 Next action: owner tries calendar questions in the window; then Phase 2 Gmail or Phase 3 finances, or faster spoken replies
+### 2026-12-20 Email: several accounts, read and draft only (Claude)
+
+Date: 2026-12-20
+Capability IDs: CAP-18
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Read the owner's email accounts and save approved drafts`)
+Status before -> after: CAP-18 DESIGNED -> IN-PROGRESS (automated tests against a fake IMAP server; no real mailbox yet)
+Code paths changed: `iris/mail.py` (new: accounts, IMAP search/read/draft, tools, `python -m iris.mail`), `iris/terminal.py` (config `mail_accounts`, tool registration, context), `iris/brain/engine.py` (mail tools gated; draft-first for reply orders), `iris/desktop/runtime.py`, `iris/desktop/capabilities.py`, `tests/test_mail.py` (new), `docs/EMAIL.md` (new)
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1546 run, OK (4 skipped); 17 desktop checks pass
+Live/manual test + device/provider: none yet; owner sets up accounts with `--set-account N`
+Privacy/cost/permission impact: free (IMAP, Python standard library, no downloads); app passwords stored encrypted (DPAPI), never printed; read-only fetches; drafts need approval; no sending code; email text reaches the model provider when IRIS answers about it (free OpenRouter models may log prompts)
+Unresolved limitations: Microsoft 365 school mail needs OAuth (not built); school Google depends on the school allowing app passwords; inbox only (not other folders); no monitoring of new mail yet (Watchtower)
+Next action: owner adds personal Gmail; then Microsoft OAuth sign-in and "did X reply?" checks
