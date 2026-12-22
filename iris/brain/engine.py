@@ -37,7 +37,7 @@ from iris.identity import (
 from iris.memory.context import MemoryContext
 from iris.skills import GovernedActionExecutor, deterministic_fake_executor
 from iris.tools import (
-    Approval, AuthorityContext, ExecutionPlan, FailureCode, RequestOrigin,
+    Approval, AuthorityContext, AuthorityLevel, ExecutionPlan, FailureCode, RequestOrigin,
     ResultStatus, ToolCall, ToolExecutor, ToolFailure, ToolResult, ToolSpec,
 )
 from iris.tools.workspace import direct_workspace_read_call, is_workspace_request
@@ -428,11 +428,13 @@ class IRISBrain:
                     tool_call_id=call_id,
                 ),
             ]
-            final_response = self._llm_registry.generate(
-                target=plan.target,
-                messages=tool_messages,
-                options=self._options_for(route.reasoning),
-            )
+            with self._streaming(tool_result.status == ResultStatus.SUCCESS
+                                 and getattr(self, "_stream_after_tools", True)):
+                final_response = self._llm_registry.generate(
+                    target=plan.target,
+                    messages=tool_messages,
+                    options=self._options_for(route.reasoning),
+                )
             return BrainResult(
                 text=final_response.text, route=route, provider=final_response.provider,
                 model=final_response.model, input_tokens=final_response.input_tokens,
@@ -441,13 +443,14 @@ class IRISBrain:
 
         options = self._options_for(route.reasoning)
 
-        def generate(conversation, with_tools, definitions=None):
+        def generate(conversation, with_tools, definitions=None, stream=True):
             definitions = tool_definitions if definitions is None else definitions
-            if with_tools and definitions:
-                return self._llm_registry.generate(
-                    target=plan.target, messages=conversation, options=options, tools=definitions,
-                )
-            return self._llm_registry.generate(target=plan.target, messages=conversation, options=options)
+            with self._streaming(stream):
+                if with_tools and definitions:
+                    return self._llm_registry.generate(
+                        target=plan.target, messages=conversation, options=options, tools=definitions,
+                    )
+                return self._llm_registry.generate(target=plan.target, messages=conversation, options=options)
 
         # A requested change goes first: changes only run in step 1, so when the user asks to
         # add/complete/delete and does not ask to look anything up, step 1 offers only that
@@ -492,6 +495,20 @@ class IRISBrain:
             specs={spec.name: spec for spec in tool_specs},
             first_names=first_names,
         )
+
+    def _streaming(self, allowed: bool):
+        """Report this model call's text to the host's SentenceStream (set by the desktop), if any."""
+        from contextlib import nullcontext
+        from iris.brain.streaming import listening
+        stream = getattr(self, "_stream", None)
+        if stream is None or not allowed:
+            return nullcontext()
+        return listening(lambda text: stream.retract() if text is None else stream.feed(text))
+
+    def _stream_after(self, results) -> bool:
+        """After tools: stream only if nothing failed and the host keeps the model's words."""
+        return (getattr(self, "_stream_after_tools", True)
+                and not any(result.status == ResultStatus.FAILED for result in results))
 
     def _owner_profile(self) -> str:
         """The owner's own "About me" note (IRIS/About me.md in their vault), read fresh each message.
@@ -562,10 +579,24 @@ class IRISBrain:
                 break
             step += 1
             tool_messages = []
-            for call in response.tool_calls:
-                allowed = specs if step > 1 or first_names is None else {
-                    name: spec for name, spec in specs.items() if name in first_names}
-                result = self._loop_call(call, text, step, requested_tools, allowed, seen)
+            allowed = specs if step > 1 or first_names is None else {
+                name: spec for name, spec in specs.items() if name in first_names}
+            calls = list(response.tool_calls)
+            keys = {(c.name, json.dumps(c.arguments, sort_keys=True, default=str)) for c in calls}
+            parallel = (len(calls) > 1 and len(keys) == len(calls) and not keys & seen
+                        and all(c.name in allowed and reads_only(allowed[c.name])
+                                and allowed[c.name].authority == AuthorityLevel.GREEN for c in calls))
+            if parallel:
+                # Several distinct read-only lookups ("what's on my plate?": briefing, tasks, goals)
+                # run together; each starts its own sandboxed worker (~0.5 s). Reads never ask for
+                # approval, and anything that changes records stays one at a time.
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=min(4, len(calls))) as pool:
+                    outcomes = list(pool.map(
+                        lambda c: self._loop_call(c, text, step, requested_tools, allowed, seen), calls))
+            for index, call in enumerate(calls):
+                result = (outcomes[index] if parallel
+                          else self._loop_call(call, text, step, requested_tools, allowed, seen))
                 if result is None:
                     finish = "repeat"
                     content = json.dumps({"status": "skipped",
@@ -580,13 +611,13 @@ class IRISBrain:
             ]
             if finish is not None:
                 break
-            response = generate(conversation, True)
+            response = generate(conversation, True, stream=self._stream_after(results))
             input_tokens = self._sum_tokens(input_tokens, response.input_tokens)
             output_tokens = self._sum_tokens(output_tokens, response.output_tokens)
 
         if finish is not None:
             # Tools are not advertised on the final answer: it can only summarise.
-            response = generate(conversation, False)
+            response = generate(conversation, False, stream=self._stream_after(results))
             input_tokens = self._sum_tokens(input_tokens, response.input_tokens)
             output_tokens = self._sum_tokens(output_tokens, response.output_tokens)
         reply = response.text

@@ -919,6 +919,13 @@ class DesktopRuntime:
                          conversation_context=True, response_source='host_clarification',
                          capability_applied=False)
 
+    def _publish_partial(self, text):
+        self._partial_reply = str(text)[:8000]
+
+    def partial_reply(self):
+        """The checked part of the reply being written now (empty when nothing is in progress)."""
+        return {'text': getattr(self, '_partial_reply', '')}
+
     def chat(self, text, mode='auto'):
         if not isinstance(text, str) or not text.strip() or len(text) > 12000:
             raise ValueError('Enter a message of 1–12000 characters.')
@@ -1086,9 +1093,23 @@ class DesktopRuntime:
                     prior_receipts = {row['id'] for row in self.action_history.rows()} if enabled else set()
                 except Exception:
                     prior_receipts = None  # Missing audit state cannot confirm later success.
-                result = respond_with_memory(self.brain, message, memory_store=store,
-                    history=() if enabled else tuple(self.history),
-                    **({'working_context': self._working_snapshot(), 'include_knowledge': False} if enabled else {}))
+                # Show the reply sentence by sentence while it is written, but only text the host
+                # would keep: in automatic mode an unverified completion claim is replaced, and a
+                # tool-backed answer becomes the host's evidence summary, so those never stream.
+                from iris.brain.streaming import SentenceStream
+                from iris.generalist.interpretation import unsupported_execution_claim
+                checked = enabled and mode == 'auto'
+                self._partial_reply = ''
+                self.brain._stream = SentenceStream(self._publish_partial,
+                                                    unsupported_execution_claim if checked else None)
+                self.brain._stream_after_tools = not checked
+                try:
+                    result = respond_with_memory(self.brain, message, memory_store=store,
+                        history=() if enabled else tuple(self.history),
+                        **({'working_context': self._working_snapshot(), 'include_knowledge': False} if enabled else {}))
+                finally:
+                    self.brain._stream = None
+                    self._partial_reply = ''
                 tool_result = getattr(result, "tool_result", None)
                 if (tool_result is not None and tool_result.status == ResultStatus.SUCCESS
                         and getattr(getattr(getattr(tool_result, 'plan', None), 'spec', None), 'name', '')

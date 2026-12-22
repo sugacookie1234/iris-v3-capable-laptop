@@ -328,6 +328,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.server.visual_authorized(self.headers.get('X-IRIS-Visual')):
                     self._json(403, {'error':'Visual window session expired or closed.'});return
                 self._json(200, app.visual_state())
+            elif path == '/api/chat/partial':
+                self._json(200, app.partial_reply())
             elif path == '/api/status':
                 cfg = app.settings
                 self._json(200, {'name': 'IRIS', 'brain': True, 'voice': bool(cfg.get('IRIS_FISH_API_KEY')),

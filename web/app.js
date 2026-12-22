@@ -230,7 +230,14 @@ async function send(text,context={}){
     if(busy){toast('IRIS is finishing your request.');return;}
     stopSpeaking();busy=true;ownsRequest=true;$('typeForm').querySelector('button').disabled=true;
     addLine('YOU',text);answer=addLine('IRIS','…');context.onAccepted?.();setState('thinking');
-    const data=await api('/api/chat',{text,mode:'auto'});answer.textContent=data.reply;logEl.scrollTop=logEl.scrollHeight;
+    // Show checked sentences while IRIS is still writing; the final reply always replaces them.
+    let streaming=true;
+    const showPartial=async()=>{while(streaming){try{const part=await api('/api/chat/partial');
+      if(streaming&&part&&typeof part.text==='string'){answer.textContent=part.text||'…';logEl.scrollTop=logEl.scrollHeight;}}catch{}
+      await new Promise(resolve=>setTimeout(resolve,150));}};
+    showPartial();
+    let data;try{data=await api('/api/chat',{text,mode:'auto'});}finally{streaming=false;}
+    answer.textContent=data.reply;logEl.scrollTop=logEl.scrollHeight;
     if(data.job)jobs?.record(data.job);
     if(data.open_projects||data.project_assistant||data.windows_productivity)showProjects(data);
     if(data.open_business)await showBusiness(true);

@@ -65,6 +65,58 @@ class OpenWorkTests(unittest.TestCase):
         self.assertTrue(any(m.role == MessageRole.TOOL for m in sent))   # list already read
 
 
+class ParallelReadTests(unittest.TestCase):
+    setUp, tearDown = agent_loop.AgentLoopTests.setUp, agent_loop.AgentLoopTests.tearDown
+    brain, task_titles = agent_loop.AgentLoopTests.brain, agent_loop.AgentLoopTests.task_titles
+
+    def test_several_reads_run_together_and_keep_their_order(self):
+        import threading, time as clock
+        brain, provider = self.brain([calls(("tasks_list", {}), ("tasks_list", {"query": "x"})), answer("Two.")])
+        real, active, peak = brain._tool_executor.execute, [0], [0]
+        lock = threading.Lock()
+
+        def slow(call, **kw):
+            with lock:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            clock.sleep(0.2)
+            try:
+                return real(call, **kw)
+            finally:
+                with lock:
+                    active[0] -= 1
+
+        brain._tool_executor.execute = slow
+        result = brain.respond("show my tasks")
+        self.assertEqual(peak[0], 2)                                   # ran at the same time
+        sent = provider.requests[1].messages
+        asked = next(m for m in sent if m.role == MessageRole.ASSISTANT and m.tool_calls).tool_calls
+        answered = [m.tool_call_id for m in sent if m.role == MessageRole.TOOL]
+        self.assertEqual(answered, [c.id for c in asked])              # results stay in call order
+        self.assertEqual(len(result.tool_results), 2)
+
+    def test_changes_never_run_in_parallel(self):
+        import threading, time as clock
+        brain, _ = self.brain([calls(("tasks_create", {"title": "a"}), ("tasks_list", {})), answer("Done.")])
+        real, active, peak = brain._tool_executor.execute, [0], [0]
+        lock = threading.Lock()
+
+        def slow(call, **kw):
+            with lock:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            clock.sleep(0.1)
+            try:
+                return real(call, **kw)
+            finally:
+                with lock:
+                    active[0] -= 1
+
+        brain._tool_executor.execute = slow
+        brain.respond("Add a task to buy milk")
+        self.assertEqual(peak[0], 1)
+
+
 class DateFactTests(unittest.TestCase):
     def test_weekdays_are_computed_for_explicit_dates(self):
         from iris.brain.engine import date_facts

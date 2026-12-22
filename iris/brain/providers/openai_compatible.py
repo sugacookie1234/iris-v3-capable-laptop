@@ -160,6 +160,10 @@ class OpenAICompatibleProvider:
             "max_tokens": request.options.max_tokens,
             "stream": False,
         }
+        from iris.brain.streaming import listener
+        on_text = None if request.web_search else listener()
+        if on_text is not None:
+            payload["stream"] = True  # same request; the reply arrives in pieces
         # Nothing that contains one of the owner's saved secrets leaves the laptop.
         from iris.security.guard import SecretLeakBlocked, guard_outgoing
         try:
@@ -213,7 +217,8 @@ class OpenAICompatibleProvider:
                 started = time.monotonic()
                 outcome = "error"
                 try:
-                    raw = response.read().decode("utf-8")
+                    raw = (json.dumps(self._collect_stream(response, on_text)) if on_text is not None
+                           else response.read().decode("utf-8"))
                     outcome = "ok"
                 except KeyboardInterrupt:
                     outcome = "cancelled"
@@ -257,6 +262,60 @@ class OpenAICompatibleProvider:
 
         finally:
             emit_timing("response_parse", started, outcome=outcome)
+
+    def _collect_stream(self, response, on_text) -> dict:
+        """Rebuild a normal (non-streamed) response from server-sent events, reporting text as it comes.
+
+        The result goes through the same parser as a normal response, so tool calls, usage and
+        errors are handled identically. on_text(text_so_far) per content piece; on_text(None)
+        once when a tool call starts.
+        """
+        content, calls, usage, model, finish = [], {}, None, None, None
+        told_tool = False
+        for line in response:
+            line = line.strip()
+            if not line.startswith(b"data:"):
+                continue
+            data = line[5:].strip()
+            if data == b"[DONE]":
+                break
+            chunk = json.loads(data)
+            if chunk.get("error"):
+                message = chunk["error"].get("message", "error") if isinstance(chunk["error"], dict) else "error"
+                raise self._error(f"{self.name} returned an error while streaming: {str(message)[:200]}")
+            usage = chunk.get("usage") or usage
+            model = chunk.get("model") or model
+            for choice in chunk.get("choices") or ():
+                finish = choice.get("finish_reason") or finish
+                delta = choice.get("delta") or {}
+                for piece in delta.get("tool_calls") or ():
+                    slot = calls.setdefault(piece.get("index", len(calls)),
+                                            {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                    slot["id"] = piece.get("id") or slot["id"]
+                    function = piece.get("function") or {}
+                    slot["function"]["name"] += function.get("name") or ""
+                    slot["function"]["arguments"] += function.get("arguments") or ""
+                    if not told_tool:
+                        told_tool = True
+                        self._tell(on_text, None)
+                if delta.get("content"):
+                    content.append(delta["content"])
+                    if not told_tool:
+                        self._tell(on_text, "".join(content))
+        message = {"role": "assistant", "content": "".join(content)}
+        if calls:
+            message["tool_calls"] = [calls[index] for index in sorted(calls)]
+        rebuilt = {"model": model, "choices": [{"index": 0, "message": message, "finish_reason": finish}]}
+        if usage:
+            rebuilt["usage"] = usage
+        return rebuilt
+
+    @staticmethod
+    def _tell(on_text, value) -> None:
+        try:
+            on_text(value)
+        except Exception:
+            pass  # showing words early must never break the answer
 
     @staticmethod
     def _serialize_message(message) -> dict[str, object]:
