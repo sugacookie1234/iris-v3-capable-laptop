@@ -139,6 +139,11 @@ def run_window(webview, runtime, port=8766):
 
         window.events.before_show += prepare_window
         window.events.loaded += lambda: LOG.info('IRIS desktop interface loaded on port %s', server.server_address[1])
+        try:  # fresh single-use tool workers, started ahead so lookups do not wait ~0.5 s each
+            from iris.tools.executor import _SPARE
+            _SPARE.activate()
+        except Exception:
+            LOG.info('Tool worker pre-start unavailable; tools start on demand.')
         webview.start(gui='edgechromium', debug=False, private_mode=False,
                       storage_path=str(Path(runtime.data_dir) / 'webview'))
     finally:
@@ -151,6 +156,11 @@ def run_window(webview, runtime, port=8766):
             except Exception as exc:
                 LOG.warning('Tray cleanup failed: %s', type(exc).__name__)
         webbrowser.open = previous_open
+        try:  # no idle tool workers outlive the window
+            from iris.tools.executor import _SPARE
+            _SPARE.deactivate()
+        except Exception:
+            pass
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)

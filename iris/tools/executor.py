@@ -21,6 +21,144 @@ from iris.tools.models import (
 from iris.tools.registry import ToolRegistry
 
 
+_SPARE_IDLE_SECONDS = 600
+
+
+def _spare_worker(jobs: Any, connection: Any) -> None:
+    """A worker started ahead of time: it waits for exactly one call, runs it and exits.
+
+    Isolation is unchanged: one fresh process per call, never reused. Only the process start
+    (~0.5 s on Windows) happens before the call instead of during it.
+    """
+    try:
+        if not jobs.poll(_SPARE_IDLE_SECONDS):
+            return
+        handler, arguments = jobs.recv()
+    except (EOFError, OSError):
+        return
+    finally:
+        jobs.close()
+    _worker(connection, handler, arguments)
+
+
+def _environment_key() -> tuple:
+    import os
+    import sys
+    return (tuple(sorted(os.environ.items())), os.getcwd(), tuple(sys.path))
+
+
+class _Spare:
+    """A few pre-started, single-use workers for the whole process (one per parallel lookup)."""
+
+    CAPACITY = 3  # "what's on my plate?" runs up to 3-4 reads together
+
+    def __init__(self):
+        import threading
+        self._lock = threading.Lock()
+        self._ready: list = []  # (process, jobs_sender, result_receiver, environment_key)
+        self._starting = 0
+        self._active = False  # only the desktop app turns this on; elsewhere nothing changes
+
+    def activate(self) -> None:
+        """Called once by the desktop app at start-up; IRIS_TOOL_PREWARM=0 keeps it off."""
+        import os
+        if os.environ.get("IRIS_TOOL_PREWARM", "1") != "0":
+            self._active = True
+            self.refill()
+
+    @property
+    def _current(self):
+        """The next ready worker, "starting", or None (kept for tests and diagnostics)."""
+        with self._lock:
+            return self._ready[0] if self._ready else ("starting" if self._starting else None)
+
+    @_current.setter
+    def _current(self, value):
+        with self._lock:
+            if isinstance(value, tuple):
+                self._ready = [value]
+            else:
+                stale, self._ready = self._ready, []
+                self._starting = 1 if value == "starting" else 0
+        if not isinstance(value, tuple):
+            for spare in locals().get("stale", []):
+                self._discard(spare)
+
+    def deactivate(self) -> None:
+        """Stop pre-starting and end every idle worker (the desktop window closed)."""
+        self._active = False
+        self.discard_all()
+
+    def enabled(self) -> bool:
+        import os
+        return self._active and os.environ.get("IRIS_TOOL_PREWARM", "1") != "0"
+
+    def take(self):
+        with self._lock:
+            if not self._ready:
+                return None  # none ready (or still starting): start on demand as before
+            spare = self._ready.pop(0)
+        process, jobs, receiver, key = spare
+        if process.is_alive() and key == _environment_key():
+            return process, jobs, receiver
+        self._discard(spare)  # stale settings or exited after idling: never used
+        return None
+
+    def refill(self) -> None:
+        import threading
+        with self._lock:
+            missing = self.CAPACITY - len(self._ready) - self._starting
+            if missing <= 0:
+                return
+            self._starting += missing
+        for _ in range(missing):
+            threading.Thread(target=self._start, daemon=True).start()
+
+    def discard_all(self) -> None:
+        with self._lock:
+            ready, self._ready = self._ready, []
+        for spare in ready:
+            self._discard(spare)
+
+    def _start(self) -> None:
+        try:
+            context = multiprocessing.get_context("spawn")
+            jobs_receiver, jobs_sender = context.Pipe(duplex=False)
+            result_receiver, result_sender = context.Pipe(duplex=False)
+            key = _environment_key()
+            process = context.Process(target=_spare_worker, args=(jobs_receiver, result_sender), daemon=True)
+            process.start()
+            jobs_receiver.close()
+            result_sender.close()
+            spare = (process, jobs_sender, result_receiver, key)
+        except Exception:
+            spare = None
+        with self._lock:
+            self._starting = max(0, self._starting - 1)
+            keep = spare is not None and self._active
+            if keep:
+                self._ready.append(spare)
+        if spare is not None and not keep:
+            self._discard(spare)  # the window closed while this one was starting
+
+    @staticmethod
+    def _discard(spare) -> None:
+        if not isinstance(spare, tuple):
+            return
+        process, jobs, receiver, _ = spare
+        for connection in (jobs, receiver):
+            try:
+                connection.close()
+            except OSError:
+                pass
+        if process.is_alive():
+            process.terminate()
+        process.join(timeout=1)
+
+
+_SPARE = _Spare()
+
+
 def _worker(connection: Any, handler: Callable[..., Any], arguments: dict[str, Any]) -> None:
     try:
         value = handler(**arguments)
@@ -176,14 +314,26 @@ class ToolExecutor:
         if require_audit and self.observer_failed:
             return failed(FailureCode.EXECUTION_FAILED, 'Audit binding unavailable; no tool executed.', plan)
         # Fresh approval is followed directly by execution of the immutable snapshot.
-        context = multiprocessing.get_context("spawn")
-        receiver, sender = context.Pipe(duplex=False)
-        process = context.Process(target=_worker, args=(sender, handler, dict(arguments)))
+        spare = _SPARE.take() if _SPARE.enabled() else None
+        if spare is not None:
+            process, jobs, receiver = spare
+            sender = None
+        else:
+            context = multiprocessing.get_context("spawn")
+            receiver, sender = context.Pipe(duplex=False)
+            process = context.Process(target=_worker, args=(sender, handler, dict(arguments)))
         started = False
         try:
-            process.start()
-            started = True
-            sender.close()
+            if spare is not None:
+                started = True
+                jobs.send((handler, dict(arguments)))  # pickled exactly as Process arguments are
+                jobs.close()
+            else:
+                process.start()
+                started = True
+                sender.close()
+            if _SPARE.enabled():
+                _SPARE.refill()  # the next call's fresh worker starts now, in the background
             if cancelled is None:
                 if not receiver.poll(spec.timeout):
                     return failed(FailureCode.TIMEOUT, "Tool timed out; worker stopped. Effects already performed may remain.", plan)
@@ -224,5 +374,6 @@ class ToolExecutor:
                     process.kill()
                     process.join()
             receiver.close()
-            sender.close()
+            if sender is not None:
+                sender.close()
             process.close()
