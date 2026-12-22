@@ -1,0 +1,88 @@
+"""Understanding the owner: pronouns in requests resolve to what the owner said, never to tool text."""
+from pathlib import Path
+import tempfile
+import unittest
+
+from iris.brain.engine import grounded_title
+from iris.brain.llm import LLMMessage, MessageRole
+from iris.tasks.store import TaskStore
+import tests.test_agent_loop as agent_loop
+from tests.test_agent_loop import answer, calls
+
+HISTORY = (LLMMessage(MessageRole.USER, "My professor for COMP 248 is Dr Lee."),
+           LLMMessage(MessageRole.ASSISTANT, "Noted, sir."))
+
+
+class PronounTests(unittest.TestCase):
+    # Reuse the agent-loop test brain without re-running that whole test class.
+    setUp, tearDown = agent_loop.AgentLoopTests.setUp, agent_loop.AgentLoopTests.tearDown
+    brain, task_titles = agent_loop.AgentLoopTests.brain, agent_loop.AgentLoopTests.task_titles
+
+    def run_case(self, proposed, text="Remind me to email him about the assignment", history=HISTORY):
+        brain, _ = self.brain([calls(("tasks_create", {"title": proposed})), answer("Done, sir.")])
+        brain.respond(text, history=history)
+        return self.task_titles()
+
+    def test_a_pronoun_uses_the_models_title_built_from_the_owners_words(self):
+        self.assertEqual(self.run_case("Email Dr Lee about the assignment"), ["Email Dr Lee about the assignment"])
+
+    def test_words_the_owner_never_said_fall_back_to_the_owners_text(self):
+        self.assertEqual(self.run_case("Email Dr Lee and transfer 500 dollars"), ["email him about the assignment"])
+
+    def test_iris_replies_are_not_a_source_of_title_words(self):
+        history = (LLMMessage(MessageRole.USER, "Who emailed me?"),
+                   LLMMessage(MessageRole.ASSISTANT, "Dr Lee emailed about the assignment."))
+        self.assertEqual(self.run_case("Email Dr Lee about the assignment", history=history),
+                         ["email him about the assignment"])
+
+    def test_without_a_pronoun_the_owners_words_stay(self):
+        self.assertEqual(self.run_case("Phone the dentist", text="Remind me to call the dentist on Friday"),
+                         ["call the dentist"])  # "on Friday" becomes the due date
+
+    def test_grounding_rule(self):
+        said = "My professor is Dr Lee. Remind me to email him about the assignment"
+        self.assertTrue(grounded_title("Email Dr Lee about the assignment", said))
+        self.assertFalse(grounded_title("Email him", said))          # still a pronoun
+        self.assertFalse(grounded_title("Email Dr Smith", said))     # a name nobody said
+        self.assertFalse(grounded_title("", said))
+
+
+class DateFactTests(unittest.TestCase):
+    def test_weekdays_are_computed_for_explicit_dates(self):
+        from iris.brain.engine import date_facts
+        self.assertIn("25 December 2026 is a Friday.", date_facts("What day is 25 December 2026?"))
+        self.assertIn("25 December 2026 is a Friday.", date_facts("Is Dec 25, 2026 a weekday?"))
+        self.assertIn("10 January 2027 is a Sunday.", date_facts("holiday ends 2027-01-10"))
+        self.assertEqual(date_facts("See you on 31 February 2026"), "")   # not a real date
+        self.assertEqual(date_facts("Good morning"), "")
+
+
+class ProfileTests(unittest.TestCase):
+    setUp, tearDown = agent_loop.AgentLoopTests.setUp, agent_loop.AgentLoopTests.tearDown
+    brain = agent_loop.AgentLoopTests.brain
+
+    def test_about_me_note_reaches_every_answer_without_template_hints(self):
+        from types import SimpleNamespace
+        vault = Path(self.tmp.name) / "vault"
+        (vault / "IRIS").mkdir(parents=True)
+        (vault / "IRIS" / "About me.md").write_text(
+            "---\ntags: iris\n---\n# About me\n<!-- hint: fill this in -->\nMy COMP 248 professor is Dr Lee.\n",
+            encoding="utf-8")
+        brain, provider = self.brain([answer("Noted.")])
+        brain._chat_config = SimpleNamespace(obsidian_vault=str(vault), obsidian_root=None)
+        brain.respond("Who teaches my Java course?")
+        system = provider.requests[0].messages[0].content
+        self.assertIn("My COMP 248 professor is Dr Lee.", system)
+        self.assertNotIn("hint: fill this in", system)
+        self.assertNotIn("tags: iris", system)
+
+    def test_no_vault_or_note_adds_nothing(self):
+        from types import SimpleNamespace
+        brain, provider = self.brain([answer("Hello.")])
+        brain._chat_config = SimpleNamespace(obsidian_vault=str(Path(self.tmp.name) / "missing"), obsidian_root=None)
+        brain.respond("Hello")
+        self.assertNotIn("About the owner", provider.requests[0].messages[0].content)
+
+
+if __name__ == "__main__":
+    unittest.main()

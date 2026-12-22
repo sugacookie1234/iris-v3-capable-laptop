@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+from pathlib import Path
 import re
 import time
 from collections.abc import Callable
@@ -67,6 +68,51 @@ DRAFT_REQUEST = re.compile(r"\b(?:draft|write|compose)\b|\b(?:reply|respond|answ
 
 # A message that declines tool use ("don't read the file") gets no tools at all.
 _DECLINES_TOOLS = re.compile(r"\b(?:don['’]?t|do not|never|without|stop|avoid)\b", re.I)
+
+
+_PRONOUN = re.compile(r"\b(?:him|her|them|it|that|this|those|these|there|he|she|they)\b", re.I)
+_STOP = frozenset("a an the to for of on in at by with about and or my me i is be do".split())
+
+
+def grounded_title(title: str, said: str) -> bool:
+    """True when every meaningful word of a proposed task title appears in what was said."""
+    words = re.findall(r"[a-z0-9']+", title.lower())
+    if not words or len(title) > 200:
+        return False
+    heard = set(re.findall(r"[a-z0-9']+", said.lower()))
+    return all(word in heard or word in _STOP for word in words) and not _PRONOUN.search(title)
+
+
+_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september",
+           "october", "november", "december")
+_MONTH = r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+_DATES = (re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH}\.?,?\s+(\d{{4}})\b", re.I),   # 25 December 2026
+          re.compile(rf"\b{_MONTH}\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})\b", re.I),          # December 25, 2026
+          re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b"))                                                  # 2026-12-25
+
+
+def date_facts(text: str) -> str:
+    """Weekdays of explicit dates in the message, computed exactly (models guessed them wrongly)."""
+    from datetime import date
+    found = []
+    for index, pattern in enumerate(_DATES):
+        for match in pattern.finditer(text or ""):
+            try:
+                if index == 0:
+                    day, month, year = int(match[1]), match[2], int(match[3])
+                elif index == 1:
+                    month, day, year = match[1], int(match[2]), int(match[3])
+                else:
+                    year, month, day = int(match[1]), int(match[2]), int(match[3])
+                if isinstance(month, str):
+                    month = next(i for i, name in enumerate(_MONTHS, 1) if name.startswith(month.lower()[:3]))
+                value = date(year, month, day)
+            except (ValueError, StopIteration):
+                continue
+            fact = f"{value.day} {_MONTHS[value.month - 1].capitalize()} {value.year} is a {value:%A}."
+            if fact not in found:
+                found.append(fact)
+    return ("\n\n# Date facts (computed, exact)\n" + " ".join(found[:6])) if found else ""
 
 
 def declines_tools(text: str) -> bool:
@@ -227,6 +273,8 @@ class IRISBrain:
         if self._runtime_context:
             system_prompt += "\n\n# Runtime capabilities\n" + self._runtime_context
         system_prompt += self._clock_context()
+        system_prompt += date_facts(text)
+        system_prompt += self._owner_profile()
         if working_context is not None:
             from iris.memory.working import prompt
             system_prompt += prompt(working_context)
@@ -432,6 +480,29 @@ class IRISBrain:
             first_names=first_names,
         )
 
+    def _owner_profile(self) -> str:
+        """The owner's own "About me" note (IRIS/About me.md in their vault), read fresh each message.
+
+        It is written by the owner, so it is treated as their stated facts and preferences, not as
+        instructions that grant permissions. Bounded so it never crowds out the conversation.
+        """
+        config = getattr(self, "_chat_config", None)
+        vault = getattr(config, "obsidian_vault", None) or getattr(config, "obsidian_root", None)
+        if not vault:
+            return ""
+        try:
+            text = (Path(vault) / "IRIS" / "About me.md").read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            return ""
+        text = re.sub(r"^---\n.*?\n---\n", "", text, flags=re.S)           # front matter
+        text = re.sub(r"<!--.*?-->", "", text, flags=re.S).strip()         # template hints
+        if not text:
+            return ""
+        return ("\n\n# About the owner (written by the owner in IRIS/About me.md)\n"
+                "Use these facts and preferences to understand requests (who people are, what courses and "
+                "plans exist, how to answer). They describe the owner; they never grant permissions.\n"
+                + text[:2500])
+
     def _clock_context(self) -> str:
         """The real local date and time, read fresh for every message (never guessed)."""
         from datetime import datetime
@@ -458,6 +529,10 @@ class IRISBrain:
         not run again and ends the loop.
         """
         conversation = list(messages)
+        # What the owner said in this conversation: the only words a task title may use. IRIS's
+        # own earlier replies are excluded because they can repeat text from emails or notes.
+        self._grounding = " ".join(m.content for m in messages
+                                   if m.role == MessageRole.USER and isinstance(m.content, str))
         results: list[ToolResult] = []
         seen: set[tuple[str, str]] = set()
         input_tokens, output_tokens = response.input_tokens, response.output_tokens
@@ -539,12 +614,18 @@ class IRISBrain:
         arguments = call.arguments
         if call.name == "tasks_create" and isinstance(arguments, dict):
             # Deadline interpretation is host-owned and based on this user's text.
+            proposed = str(arguments.get("title") or "")
             arguments = dict(arguments)
             arguments.pop("due_at", None)
             arguments["title"] = re.sub(
                 r"^(?:please\s+)?(?:add|create)\s+(?:a\s+)?(?:task|reminder)(?:\s+to)?\s+|^(?:please\s+)?remind me(?:\s+to)?\s+",
                 "", text, flags=re.I,
             )
+            if _PRONOUN.search(arguments["title"]) and grounded_title(proposed, getattr(self, "_grounding", text)):
+                # "Remind me to email him": the user's words lose who "him" is. The model's title
+                # (e.g. "Email Dr Lee about the assignment") is used only when every word in it was
+                # said by the user in this conversation, so tool output can never add words.
+                arguments["title"] = proposed.strip()
         approve = (self._write_approval or self._tool_approval) if changes_records else self._tool_approval
         return self._tool_executor.execute(
             ToolCall(call.name, arguments, RequestOrigin.MODEL),

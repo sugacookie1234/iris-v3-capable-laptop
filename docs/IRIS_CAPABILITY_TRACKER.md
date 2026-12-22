@@ -836,3 +836,15 @@ Live/manual test + device/provider: Remotive public API probed 2026-12-21 (HTTP 
 Privacy/cost/permission impact: free; one listing download at most every 6 hours and 4 times a day (Remotive's guidance), search words stay on the laptop; results credit and link to Remotive; recording applications needs approval
 Unresolved limitations: remote jobs only (Remotive); no CV or cover-letter drafting yet; job-alert emails not parsed into the tracker; interview dates not added to the calendar
 Next action: owner tries "find me python internships" and "I applied to …"; then CV and cover-letter drafts in the vault
+### 2026-12-21 Smarter IRIS: model benchmark, pronouns, date facts, About me (Claude)
+
+Date: 2026-12-21
+Capability IDs: CAP-04, CAP-05
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Understand pronouns, dates and the owner; add a model benchmark`)
+Status before -> after: unchanged statuses; scored live benchmark added
+Code paths changed: `iris/brain/engine.py` (`grounded_title`, `date_facts`, `_owner_profile`), `scripts/model_benchmark.py` (new), `tests/test_understanding.py` (new), `docs/MODEL_BENCHMARK.md` (new); owner's vault note `IRIS/About me.md` created as a template (not in git)
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1596+ run, OK
+Live/manual test + device/provider: Dell; OpenRouter free models on synthetic data: nemotron-3.5-lightning 7/11 -> 10/11 after the fixes (median 2.7 s); nemotron-3.5-super-vl 9/11 -> 10/11 (median 8.1 s, best manner); glm-5.3, gemma-4-31b, intellect-4 returned HTTP 429 throughout; nemotron-3-ultra returned HTTP 400
+Privacy/cost/permission impact: free models only, synthetic data; About me note stays in the owner's vault
+Unresolved limitations: manner still weak on lightning; 429 models untested; benchmark has 11 cases only
+Next action: owner chooses speed (lightning) or manner (super); owner fills in About me
