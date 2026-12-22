@@ -67,8 +67,8 @@ class DesktopCommands:
             self._actions = DesktopActionTools(self.workspace, self.vault, approve=self.approve, history=self.history)
         return self._actions
 
-    def _run(self, name, **arguments):
-        result = self.actions.run(name, **arguments)
+    def _run(self, name, standing=False, **arguments):
+        result = self.actions.run(name, standing=standing, **arguments) if standing else self.actions.run(name, **arguments)
         if result.status != ResultStatus.SUCCESS:
             reason = result.failure.message if result.failure else 'The action did not complete.'
             raise ActionFailure(reason)
@@ -141,6 +141,11 @@ class DesktopCommands:
                 return self._security_status()
             if launch and launch[1] in APPS:
                 return self._app(APPS[launch[1]])
+            if command in {'show my apps', 'list my apps', 'what apps can you open', 'which apps can you open'}:
+                return self._my_apps()
+            removal = re.fullmatch(r'(?:remove|forget) (.+?) from my apps', command)
+            if removal:
+                return self._remove_app(removal[1])
             if command in {'open my workspace', 'open my workspace folder', 'open the workspace folder'}:
                 return self._folder(self.workspace, 'Workspace')
             if command in {'open my vault', 'open my obsidian vault', 'open my notes folder'}:
@@ -174,6 +179,10 @@ class DesktopCommands:
                 if not query or any(c in query for c in '/\\\x00') or query in {'.', '..'}:
                     return self.answer('Give me part of a filename, for example: find files named report.')
                 return self._read('desktop_find_files', lambda: self._find(query))
+            if launch:  # last: any other installed app ("open Spotify"), only when one matches
+                opened = self._installed_app(launch[1])
+                if opened is not None:
+                    return opened
         except ActionFailure as error:
             return self.answer(str(error))
         except (OSError, ValueError, RuntimeError):
@@ -187,6 +196,46 @@ class DesktopCommands:
     def _app(self, alias):
         result = self._run('desktop_open_app', app=alias)
         return self.answer(result['detail'], actions=[result])
+
+    def _installed_app(self, spoken):
+        """'open Spotify': the owner's list first (no prompt), then Windows' Start list (asks once).
+
+        Returns None when no installed app matches, so ordinary sentences starting with "open"
+        still go to the conversation.
+        """
+        from iris.desktop.app_catalog import OwnerApps, installed, match
+        owner = OwnerApps(self.data_dir)
+        listed = match(spoken, owner.list())
+        if len(listed) == 1:
+            app, standing = listed[0], True
+        else:
+            try:
+                found = match(spoken, installed())
+            except (OSError, ValueError):
+                return None
+            if not found:
+                return None
+            if len(found) > 1:
+                names = ', '.join(a['name'] for a in found[:5])
+                return self.answer(f'Which one, sir: {names}?')
+            app, standing = found[0], owner.has(found[0])
+        result = self._run('desktop_open_installed_app', standing=standing, app_name=app['name'], app_id=app['app_id'])
+        if not standing:
+            owner.add(app)  # only reached after the owner said yes
+        return self.answer(f"Opening {app['name']}, sir." + ('' if standing else
+                           ' It is on your app list now, so next time it opens straight away.'), actions=[result])
+
+    def _my_apps(self):
+        from iris.desktop.app_catalog import OwnerApps
+        names = [a['name'] for a in OwnerApps(self.data_dir).list()]
+        return self.answer('Apps I open without asking: ' + ', '.join(names) + '.' if names else
+                           'Your app list is empty. Say "open" and an app name; I will ask once, then remember it.')
+
+    def _remove_app(self, name):
+        from iris.desktop.app_catalog import OwnerApps
+        removed = OwnerApps(self.data_dir).remove(name)
+        return self.answer(f'Removed {name} from your app list; I will ask before opening it again.' if removed
+                           else f'{name} is not on your app list.')
 
     def _folder(self, path, label):
         result = self._run('desktop_open_folder', folder='workspace' if label == 'Workspace' else 'vault')

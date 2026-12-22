@@ -885,3 +885,15 @@ Live/manual test + device/provider: Dell, Edge with a throwaway profile: launch,
 Privacy/cost/permission impact: dedicated profile (IRIS_SCHOOL_PROFILE); the owner signs in and approves Authenticator themselves; IRIS never types, clicks or submits, runs only fixed read-only page scripts, opens only allowlisted HTTPS hosts, stops on any other page; browser closed after each read; page text redacted for secrets; nothing saved except a Moodle deadline cache (.local, git-ignored); no send of mail ever
 Unresolved limitations: fixtures are synthetic (standard Moodle, Outlook web and PeopleSoft markup); readers must be checked against real pages after the first sign-in; Student Centre URLs are best guesses; reply drafts are written in IRIS for the owner to paste
 Next action: owner runs `python -m iris.school setup`, then `python -m iris.school check`
+### 2026-12-22 Open installed apps by name (Claude)
+
+Date: 2026-12-22
+Capability IDs: computer control (app launching)
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Open installed apps by name, asking once`)
+Status before -> after: five fixed apps (Chrome, Obsidian, Notepad, Calculator, File Explorer), each launch asked -> any installed Start-menu app; asks the first time, then opens directly
+Code paths changed: `iris/desktop/app_catalog.py` (new), `iris/desktop/action_tools.py` (`desktop_open_installed_app`), `iris/desktop/commands.py` ("open X", "show my apps", "remove X from my apps"), `iris/desktop/app.py` (list loaded at start), `tests/test_app_launch.py`
+Automated test command + count: `.venv\Scripts\python.exe -m unittest tests.test_app_launch` -> 8 OK; full suite 1,677 OK
+Live/manual test + device/provider: Dell. Real Start list: 167 entries, 121 openable after filtering; "spotify", "word", "chrome", "anki", "cursor", "discord" resolve to one app each; PowerShell, Command Prompt and the Python interpreter are refused. List read 1.0 s cold (now at start-up), match 0.4 ms. No real app was launched while the owner was away
+Privacy/cost/permission impact: no model call; launch is `explorer.exe shell:AppsFolder\<AppID>` from Windows' own list (no shell, no arguments); terminals, interpreters, admin tools, uninstallers and script files are never opened; first launch asks the owner (YELLOW approval) and a yes adds it to `apps.json` (owner-editable; hand-added unsafe entries are ignored); lockdown blocks launches; every launch is in the action history
+Unresolved limitations: opening a specific file or website with an app is not built yet; launches are reported as requested, not verified visible
+Next action: owner tries "open Spotify" in the IRIS window

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from iris.desktop.windows_controls import APPS, WindowsControls
 from iris.tools import (
-    ArgumentType, AuthorityContext, AuthorityLevel, RequestOrigin,
+    Approval, ArgumentType, AuthorityContext, AuthorityLevel, RequestOrigin,
     ToolArgument, ToolCall, ToolExecutor, ToolRegistry, ToolSpec,
 )
 
@@ -50,6 +50,23 @@ def _prepare_volume(arguments):
     if percent is not None and not 0 <= percent <= 100:
         raise ValueError('Volume must be from 0 to 100 percent.')
     return arguments, 'Change only the default Windows speaker volume/mute setting, then read it back.'
+
+
+def _prepare_installed_app(arguments):
+    from iris.desktop.app_catalog import _allowed, installed
+    name, app_id = arguments['app_name'], arguments['app_id']
+    if not any(a['app_id'] == app_id and a['name'] == name for a in installed()) or not _allowed(name, app_id):
+        raise ValueError('That app is not on the Windows Start list IRIS may open.')
+    return arguments, (f'Open {name} (installed app) with no document, website or extra arguments. '
+                       'Yes also adds it to your app list (apps.json), so next time it opens without asking.')
+
+
+def _open_installed_app(app_name, app_id):
+    name = app_name
+    from iris.desktop.app_catalog import launch
+    launch({'name': name, 'app_id': app_id})
+    return {'action': 'open_app', 'app': name, 'name': name, 'state': 'requested', 'verified': False,
+            'detail': f'Opening {name}.'}
 
 
 def _open_app(app, *, controls_factory):
@@ -130,6 +147,12 @@ class DesktopActionTools:
             (ToolArgument('percent', 'Whole percentage from 0 to 100', ArgumentType.INTEGER, False),
              ToolArgument('muted', 'True to mute, false to unmute', ArgumentType.BOOLEAN, False)), local_only=True,
         ), partial(_volume_set, controls_factory=controls_factory), prepare=_prepare_volume)
+        registry.register(ToolSpec(
+            'desktop_open_installed_app', 'Open one installed app from the Windows Start list', AuthorityLevel.YELLOW,
+            True, launch_effects, ('desktop.launch',), 12,
+            (ToolArgument('app_name', 'App name from the Start list', ArgumentType.STRING),
+             ToolArgument('app_id', 'Windows AppID from the Start list', ArgumentType.STRING)), local_only=False,
+        ), _open_installed_app, prepare=_prepare_installed_app)
         self._executor = executor_factory(registry)
         if history is not None:
             history.register(self.specifications())
@@ -138,12 +161,17 @@ class DesktopActionTools:
     def specifications(self):
         return self._executor.specifications()
 
-    def run(self, name, *, origin=RequestOrigin.USER, **arguments):
+    def run(self, name, *, origin=RequestOrigin.USER, standing=False, **arguments):
         # This wrapper is constructed by the local desktop host, never from a
         # model proposal, imported skill, remote channel or retrieved content.
         # The central authority still rejects external/memory origins and gates
         # every YELLOW action even when a command was explicitly requested.
         context = AuthorityContext(explicitly_requested=origin == RequestOrigin.USER,
                                    permissions=frozenset({'desktop.launch', 'desktop.audio'}))
+        approve = self._approve
+        if standing and name == 'desktop_open_installed_app' and origin == RequestOrigin.USER:
+            # An app on the owner's own list (apps.json) was approved by the owner before; that entry
+            # is a standing approval for opening it, as for the organiser's local writes.
+            approve = lambda plan: Approval(plan.id, True)  # noqa: E731
         return self._executor.execute(ToolCall(name, arguments, origin), authority=context,
-                                      approve=self._approve)
+                                      approve=approve)

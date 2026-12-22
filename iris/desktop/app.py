@@ -144,6 +144,12 @@ def run_window(webview, runtime, port=8766):
             _SPARE.activate()
         except Exception:
             LOG.info('Tool worker pre-start unavailable; tools start on demand.')
+        try:  # read Windows' Start-apps list now, so the first "open Spotify" does not wait ~1 s
+            import threading
+            from iris.desktop.app_catalog import installed
+            threading.Thread(target=installed, name='iris-app-list', daemon=True).start()
+        except Exception:
+            pass
         webview.start(gui='edgechromium', debug=False, private_mode=False,
                       storage_path=str(Path(runtime.data_dir) / 'webview'))
     finally:
