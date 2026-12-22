@@ -6,7 +6,7 @@ on the worker. Acknowledging a reminder does not complete the underlying task.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime, time as daytime, timezone
+from datetime import datetime, time as daytime, timedelta, timezone
 import hashlib
 import os
 from pathlib import Path
@@ -31,7 +31,16 @@ SMS_PER_DAY = 10
 
 
 class ReminderService:
-    def __init__(self, data_dir, settings, clock=None, transport_factory=None, notifier=None):
+    def __init__(self, data_dir, settings, clock=None, transport_factory=None, notifier=None,
+                 calendar=None, focus=None, phone_notice=None):
+        # Calendar heads-ups and the daily brief (both off without a calendar). focus(facts) may
+        # return one suggested-focus line (a model call, made by the worker, never in tick());
+        # phone_notice() sends a content-free "IRIS has an update" push once the brief is ready.
+        self.calendar = calendar
+        self.focus = focus
+        self.phone_notice = phone_notice
+        self._focus_by_day = {}
+        self._calendar_cache = (None, None)
         self.data_dir = Path(data_dir).expanduser().resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.path = self.data_dir / 'reminders.sqlite3'
@@ -44,6 +53,16 @@ class ReminderService:
         self._transport = None
         self._phone_config = None
         self._sms_requested = str(self.settings.get('IRIS_AUTO_REMINDER_SMS', 'false')).lower() == 'true'
+        try:
+            self.event_lead = max(0, min(120, int(self.settings.get('IRIS_EVENT_LEAD_MINUTES', 10)))) * 60
+        except (TypeError, ValueError):
+            self.event_lead = 600
+        brief = str(self.settings.get('IRIS_BRIEF_TIME', '07:30')).strip().lower()
+        try:
+            hour, minute = (int(part) for part in brief.split(':'))
+            self.brief_time = daytime(hour, minute)
+        except (TypeError, ValueError):
+            self.brief_time = None  # "off" or unreadable: no daily brief
         self._error = None
         self._stop = threading.Event()
         self._thread = None
@@ -134,7 +153,87 @@ class ReminderService:
                     identifier = self._identifier('goal', goal.id, due_at)
                     entities[identifier] = {'id': identifier, 'kind': 'goal', 'entity_id': goal.id,
                                             'title': goal.title, 'due_at': due_at, 'due': due.timestamp()}
+        entities.update(self._calendar_entities())
         return entities
+
+    # --- calendar heads-ups and the daily brief ------------------------------------------------
+
+    def _events(self, period, days=1):
+        """Merged calendar events, re-read when the synced file changes or a minute passes."""
+        from iris.calendar import list_events
+        now = datetime.fromtimestamp(self._now(), timezone.utc)
+        try:
+            stamp = Path(self.calendar.root, self.calendar.path).stat().st_mtime
+        except (OSError, AttributeError, TypeError):
+            stamp = None
+        key = (stamp, int(self._now() // 60))
+        cached_key, cached = self._calendar_cache
+        if cached_key != key:
+            cached = {}
+            self._calendar_cache = (key, cached)
+        if (period, days) not in cached:
+            cached[(period, days)] = list_events(self.calendar, period, days, at=now)['events']
+        return cached[(period, days)]
+
+    def _calendar_entities(self):
+        if self.calendar is None:
+            return {}
+        from iris import agenda
+        now = datetime.fromtimestamp(self._now(), timezone.utc)
+        entities = {}
+        week = self._events('upcoming', 7)
+        pairs = agenda.clashes(week)
+        if self.event_lead:
+            for event in agenda.unique(agenda.timed(self._events('upcoming', 1))):
+                start = datetime.fromisoformat(event['start'])
+                if start < now - timedelta(hours=1):
+                    continue
+                identifier = self._identifier('event', event['uid'], event['start'])
+                entities[identifier] = {
+                    'id': identifier, 'kind': 'event', 'entity_id': event['uid'], 'due_at': event['start'],
+                    'due': start.timestamp(),
+                    'title': agenda.event_message(event, agenda.overlapping(event, pairs), self.zone, now)}
+        if self.brief_time is not None:
+            local = now.astimezone(self.zone)
+            due = datetime.combine(local.date(), self.brief_time, self.zone)
+            if due <= local <= due + timedelta(hours=12):
+                due_at = due.astimezone(timezone.utc).isoformat()
+                identifier = self._identifier('brief', local.date().isoformat(), due_at)
+                today = self._events('today')
+                deadlines = self._deadlines()
+                upcoming = [pair for pair in pairs if datetime.fromisoformat(pair[0]['end']) > now]
+                entities[identifier] = {
+                    'id': identifier, 'kind': 'brief', 'entity_id': local.date().isoformat(), 'due_at': due_at,
+                    'due': due.timestamp(),
+                    'title': agenda.brief_text(today, deadlines, upcoming, self.zone, now,
+                                               self._focus_by_day.get(local.date().isoformat())),
+                    'facts': agenda.brief_facts(today, deadlines, upcoming)}
+        return entities
+
+    def _deadlines(self):
+        from iris.briefing import build_briefing
+        try:
+            return build_briefing(task_path=self.data_dir / 'tasks.sqlite3', goal_path=self.data_dir / 'goals.sqlite3',
+                                  zone=self.zone.key, at=datetime.fromtimestamp(self._now(), timezone.utc))['deadlines']
+        except (OSError, ValueError, sqlite3.Error):
+            return []
+
+    def _prepare_focus(self, entities):
+        """One model suggestion per day for the brief; the facts in the brief never come from it."""
+        if self.focus is None:
+            return
+        for item in entities.values():
+            if item['kind'] != 'brief' or item['entity_id'] in self._focus_by_day:
+                continue
+            if item['due'] > self._now():
+                continue
+            self._focus_by_day[item['entity_id']] = None  # one attempt per day, success or not
+            try:
+                text = self.focus(item['facts'])
+            except Exception:
+                text = None
+            if isinstance(text, str) and 0 < len(text.strip()) <= 240 and '\n' not in text.strip():
+                self._focus_by_day[item['entity_id']] = text.strip()
 
     def _read_entities(self):
         try:
@@ -170,15 +269,14 @@ class ReminderService:
             activation = connection.execute("SELECT value FROM settings WHERE name = 'sms_activated_at'").fetchone()
             activated_at = float(activation[0]) if activation else now
             # Upcoming deadlines come first; catch-up is bounded to the previous day.
-            eligible = [item for item in entities.values()
-                        if item['due'] - (LEAD_SECONDS if item['kind'] == 'task' else 0)
-                        <= now <= item['due'] + CATCH_UP_SECONDS]
+            eligible = [item for item in entities.values() if self._eligible(item, now)]
             eligible.sort(key=lambda item: (item['due'] < now, abs(item['due'] - now), item['id']))
             for item in eligible:
                 if available <= 0:
                     break
-                sms = ('queued' if self._phone_config is not None and item['due'] >= activated_at
-                       and now <= item['due'] + SMS_CATCH_UP_SECONDS else 'disabled')
+                # Calendar heads-ups and the brief stay on this laptop: never sent by SMS.
+                sms = ('queued' if self._phone_config is not None and item['kind'] in ('task', 'goal')
+                       and item['due'] >= activated_at and now <= item['due'] + SMS_CATCH_UP_SECONDS else 'disabled')
                 result = connection.execute('''INSERT OR IGNORE INTO reminders
                     (id,kind,entity_id,title,due_at,due,created,sms_state) VALUES (?,?,?,?,?,?,?,?)''',
                     (item['id'], item['kind'], item['entity_id'], item['title'], item['due_at'], item['due'], now, sms))
@@ -187,12 +285,22 @@ class ReminderService:
             connection.execute("UPDATE reminders SET title = '' WHERE state != 'pending' AND created < ?", (now - 30 * 86400,))
         return self.pending()
 
+    def _eligible(self, item, now):
+        if item['kind'] == 'event':  # a heads-up is useless late: never after the start
+            return item['due'] - self.event_lead <= now <= item['due']
+        if item['kind'] == 'brief':
+            return item['due'] <= now <= item['due'] + 12 * 3600
+        lead = LEAD_SECONDS if item['kind'] == 'task' else 0
+        return item['due'] - lead <= now <= item['due'] + CATCH_UP_SECONDS
+
     def _public(self, row, entity=None):
         now = self._now()
         title = (entity or row)['title']
         due = datetime.fromtimestamp(row['due'], timezone.utc).astimezone(self.zone)
         stamp = due.strftime('%a %b %d, %I:%M %p %Z')
-        if row['kind'] == 'goal':
+        if row['kind'] in ('event', 'brief'):
+            message = title  # composed by iris.agenda from calendar and task facts
+        elif row['kind'] == 'goal':
             message = f'Goal target today: {title}. Check-in: {stamp} ({self.zone.key}).'
             if due.date() != datetime.fromtimestamp(now, timezone.utc).astimezone(self.zone).date():
                 message = f'Goal target: {title}. Check-in was {stamp} ({self.zone.key}).'
@@ -258,10 +366,16 @@ class ReminderService:
                                              "AND alert_attempted = 0 AND state = 'pending'", (event['id'],)).rowcount
             if claimed:
                 try:
-                    self.notifier('IRIS reminder', event['message'])
+                    self.notifier({'brief': 'IRIS daily brief', 'event': 'IRIS heads-up'}.get(
+                        event['kind'], 'IRIS reminder'), event['message'])
                 except Exception:
                     # The HUD still has the durable event when the OS notification is unavailable.
                     pass
+                if event['kind'] == 'brief' and self.phone_notice is not None:
+                    try:
+                        self.phone_notice()  # content-free: the brief itself stays on this laptop
+                    except Exception:
+                        pass
 
     def _sms_text(self, row, entity):
         # Restrict to single-width GSM characters; ASCII extension characters such
@@ -338,6 +452,10 @@ class ReminderService:
     def _run(self):
         while not self._stop.is_set():
             try:
+                if self.focus is not None and self.calendar is not None:
+                    entities = self._read_entities()
+                    if entities:
+                        self._prepare_focus(entities)  # network (model) only here, never in tick()
                 self.tick()
                 self._deliver_desktop_alerts()
                 if not self._stop.is_set():

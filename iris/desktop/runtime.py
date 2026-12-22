@@ -137,7 +137,8 @@ class DesktopRuntime:
         self.last_seconds = None
         self._autonomy_lock = threading.Lock()
         self._closed = False
-        self.autonomy = Autonomy(self.data_dir, self.settings, self.config)
+        self.autonomy = Autonomy(self.data_dir, self.settings, self.config,
+                                 getattr(self.brain, 'suggest_focus', None))  # brief focus (positional)
         self._experience_lock = threading.RLock()
         self._experiences = None
         self._experience_seen = set()
@@ -197,7 +198,8 @@ class DesktopRuntime:
             save_updates({'IRIS_AUTO_ORGANIZE_ENABLED': str(active).lower()}, self.data_dir / 'config.dpapi')
             self.autonomy.close()
             self.settings['IRIS_AUTO_ORGANIZE_ENABLED'] = str(active).lower()
-            self.autonomy = Autonomy(self.data_dir, self.settings, self.config)
+            self.autonomy = Autonomy(self.data_dir, self.settings, self.config,
+                                 getattr(self.brain, 'suggest_focus', None))  # brief focus (positional)
             self.autonomy.start()
             return self.autonomy.status()
 

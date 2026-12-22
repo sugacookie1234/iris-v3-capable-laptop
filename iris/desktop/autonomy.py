@@ -13,9 +13,10 @@ def enabled(settings, name='IRIS_AUTO_ORGANIZE_ENABLED'):
 
 
 class Autonomy:
-    def __init__(self, data_dir, settings, config):
+    def __init__(self, data_dir, settings, config, focus=None):
         self.settings = settings
         self.config = config
+        self.focus = focus  # brain.suggest_focus for the daily brief, when the desktop provides it
         self.data_dir = data_dir
         self.organizer = None
         self.notebook = None
@@ -40,7 +41,26 @@ class Autonomy:
         except (OSError, ValueError):
             self._notebook_error = 'Your notes folder is unavailable. Tasks and reminders still work; reconnect the folder to save notes.'
         self.organizer = ConversationOrganizer(self.data_dir, self.config, self.settings, notebook=self.notebook)
-        self.reminders = ReminderService(self.data_dir, self.settings, notifier=notify)
+        calendar = None
+        if getattr(self.config, 'calendar_path', None):
+            from iris.calendar import CalendarSource
+            try:
+                calendar = CalendarSource(self.config.calendar_root, self.config.calendar_path, self.config.timezone)
+            except (OSError, ValueError):
+                calendar = None
+        self.reminders = ReminderService(self.data_dir, self.settings, notifier=notify, calendar=calendar,
+                                         focus=self.focus, phone_notice=self._phone_notice())
+
+    def _phone_notice(self):
+        """A content-free ntfy push when the brief is ready; only if the owner turned it on."""
+        if str(self.settings.get('IRIS_BRIEF_PHONE', 'false')).lower() != 'true':
+            return None
+        from iris.call.service import CallConfig, CallError, ring
+        try:
+            config = CallConfig.from_settings(self.settings)
+        except CallError:
+            return None
+        return lambda: ring(config, '', kind='notice')
 
     def start(self):
         if self._started or self.organizer is None or not enabled(self.settings):
