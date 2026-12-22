@@ -80,17 +80,6 @@ def check_mail(env) -> tuple[str, str]:
     return OK, "; ".join(f"{label}: {n} unread" for label, n in counts.items()) + "."
 
 
-def check_microsoft(env) -> tuple[str, str]:
-    from iris.mail import configured_accounts
-    hosts = {a.host for a in configured_accounts(env).values()}
-    if any("office365" in h or "outlook" in h for h in hosts):
-        return INFO, ("A Microsoft account is set up. Personal Outlook works with an app password; most "
-                      "school and work Microsoft 365 accounts block app passwords and need a Microsoft sign-in, "
-                      "which IRIS does not support yet.")
-    return INFO, ("School Microsoft 365 mail needs a Microsoft sign-in that IRIS does not support yet. "
-                  "Until then, forward school mail to an account IRIS can read, or skip it.")
-
-
 def check_calls(env) -> tuple[str, str]:
     output = subprocess.run([sys.executable, "-m", "iris.call", "status"], capture_output=True, text=True,
                             timeout=60).stdout.strip()
@@ -138,11 +127,21 @@ def check_bitlocker(env) -> tuple[str, str]:
     return INFO, "Checking BitLocker needs an administrator terminal: manage-bde -status C:"
 
 
+def check_school(env) -> tuple[str, str]:
+    from iris.school.browser import enabled, profile_exists
+    if not enabled(env):
+        return LEFT, ("School sites (Outlook web, Moodle, Student Centre) are off. Turn on and sign in once: "
+                      "python -m iris.school setup")
+    if not profile_exists(env):
+        return LEFT, "The IRIS school browser has no sign-in yet: python -m iris.school setup"
+    return OK, "School sites are on; run python -m iris.school check to read them live."
+
+
 CHECKS = [
     ("AI model", check_model, None),
     ("Calendars", check_calendars, ("iris.calendar_sync", "--set-link")),
     ("Email", check_mail, ("iris.mail", "--set-account")),
-    ("Microsoft school mail", check_microsoft, None),
+    ("School sites (Outlook web, Moodle, Student Centre)", check_school, ("iris.school", "setup")),
     ("Phone calls (ntfy + Tailscale)", check_calls, ("iris.call", "setup")),
     ("About me note", check_about_me, None),
     ("Disk encryption", check_bitlocker, None),
@@ -158,7 +157,7 @@ def _set_up(name, setup, env) -> None:
             number += 1
             if number > 5:
                 break
-    elif _ask(f"Set up {name.lower()} now?"):
+    elif _ask(f"Set up {name.split(' (')[0].lower()} now?"):
         _run(module, *args)
 
 

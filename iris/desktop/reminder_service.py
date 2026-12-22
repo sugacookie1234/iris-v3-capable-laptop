@@ -212,11 +212,18 @@ class ReminderService:
 
     def _deadlines(self):
         from iris.briefing import build_briefing
+        now = datetime.fromtimestamp(self._now(), timezone.utc)
         try:
-            return build_briefing(task_path=self.data_dir / 'tasks.sqlite3', goal_path=self.data_dir / 'goals.sqlite3',
-                                  zone=self.zone.key, at=datetime.fromtimestamp(self._now(), timezone.utc))['deadlines']
+            found = build_briefing(task_path=self.data_dir / 'tasks.sqlite3', goal_path=self.data_dir / 'goals.sqlite3',
+                                   zone=self.zone.key, at=now)['deadlines']
         except (OSError, ValueError, sqlite3.Error):
-            return []
+            found = []
+        try:  # Moodle due dates IRIS read in the last two days (local cache; no browser here)
+            from iris.school import moodle_deadlines
+            found = found + moodle_deadlines(self.zone, now)
+        except Exception:
+            pass
+        return found
 
     def _prepare_focus(self, entities):
         """One model suggestion per day for the brief; the facts in the brief never come from it."""

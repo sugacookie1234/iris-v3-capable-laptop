@@ -348,6 +348,8 @@ class IRISBrain:
         mail_request = is_mail_request(text)
         watch_request = is_watch_request(text)
         job_request = is_job_request(text)
+        from iris.school import is_school_request
+        school_request = is_school_request(text)  # school tools open a browser: only when asked
         # Read-only tools are offered on every message so the model can decide when a
         # lookup helps ("what's on my plate?"), unless the user declines tool use.
         # Record-changing tools stay behind the explicit keyword gates above.
@@ -374,7 +376,7 @@ class IRISBrain:
                                if set(spec.required_permissions) <= self._tool_permissions and (
                                    # Job tools only for job messages: fewer tools for the model,
                                    # and no listing download on unrelated questions.
-                                   (open_reads and reads_only(spec) and not spec.name.startswith("jobs_"))
+                                   (open_reads and reads_only(spec) and not spec.name.startswith(("jobs_", "school_")))
                                    or (workspace_request and spec.name.startswith("workspace_"))
                                    or (task_request and spec.name.startswith("tasks_"))
                                    or (calendar_request and spec.name == "calendar_list")
@@ -383,7 +385,8 @@ class IRISBrain:
                                    or (obsidian_request and spec.name.startswith("obsidian_"))
                                    or (mail_request and spec.name.startswith("mail_"))
                                    or (watch_request and spec.name.startswith("watch_"))
-                                   or (job_request and spec.name.startswith("jobs_"))))
+                                   or (job_request and spec.name.startswith("jobs_"))
+                                   or (school_request and spec.name.startswith("school_"))))
         requested_tools = bool(tool_specs)
         if requested_tools:
             tool_definitions = tuple(self._tool_definition(spec) for spec in tool_specs)

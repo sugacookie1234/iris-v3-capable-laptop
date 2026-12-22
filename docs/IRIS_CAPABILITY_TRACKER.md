@@ -873,3 +873,15 @@ Live/manual test + device/provider: Dell. Tools with pre-started workers 0.01-0.
 Privacy/cost/permission impact: workers stay one fresh process per call (never reused), discarded if settings changed, ended when the window closes, off outside the desktop app (IRIS_TOOL_PREWARM=0 disables). The setup script reuses the existing secret prompts and never prints secrets or exception text
 Unresolved limitations: council left at ~17-30 s (three rounds of similar length; cutting a round drops the visible peer review); Microsoft 365 sign-in not built
 Next action: owner runs `python -m iris.owner_setup`
+### 2026-12-22 School sites through a dedicated browser profile (Claude)
+
+Date: 2026-12-22
+Capability IDs: CAP-07 (school mail), coursework, phase 2
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Read school sites through a dedicated IRIS browser`)
+Status before -> after: school Outlook/Moodle/Student Centre: not available -> built, offline-tested, awaiting the owner's first sign-in
+Code paths changed: `iris/school/` (guard, pages, browser, tools, CLI), `iris/terminal.py` (registered only with IRIS_SCHOOL_BROWSER=true), `iris/brain/engine.py` (school tools only on school messages), `iris/desktop/reminder_service.py` (Moodle due dates in the brief), `iris/owner_setup.py`, `tests/test_school.py`, `tests/fixtures/school/`
+Automated test command + count: `.venv\Scripts\python.exe -m unittest tests.test_school` -> 13 OK; full suite OK apart from the known phone-server flake
+Live/manual test + device/provider: Dell, Edge with a throwaway profile: launch, DevTools connect, Moodle login page classified as sign-in in 2.2 s, window left open, then closed and the DevTools port gone. No owner sign-in yet
+Privacy/cost/permission impact: dedicated profile (IRIS_SCHOOL_PROFILE); the owner signs in and approves Authenticator themselves; IRIS never types, clicks or submits, runs only fixed read-only page scripts, opens only allowlisted HTTPS hosts, stops on any other page; browser closed after each read; page text redacted for secrets; nothing saved except a Moodle deadline cache (.local, git-ignored); no send of mail ever
+Unresolved limitations: fixtures are synthetic (standard Moodle, Outlook web and PeopleSoft markup); readers must be checked against real pages after the first sign-in; Student Centre URLs are best guesses; reply drafts are written in IRIS for the owner to paste
+Next action: owner runs `python -m iris.school setup`, then `python -m iris.school check`

@@ -693,6 +693,13 @@ def create_brain(config: ChatConfig, *, memory_path=None) -> IRISBrain:
     from iris.jobs import JOB_PERMISSIONS, register_jobs
     register_jobs(tool_registry)
     tool_permissions |= JOB_PERMISSIONS
+    from iris.local_config import effective_environment
+    from iris.school.browser import enabled as school_enabled
+    school_settings = dict(effective_environment())
+    if school_enabled(school_settings):  # off until the owner turns it on (python -m iris.school setup)
+        from iris.school import SCHOOL_PERMISSIONS, register_school
+        register_school(tool_registry, school_settings)
+        tool_permissions |= SCHOOL_PERMISSIONS
     register_goals(tool_registry, config.goals_path)
     register_briefing(
         tool_registry, task_path=config.tasks_path, goal_path=config.goals_path,
