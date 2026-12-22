@@ -861,3 +861,15 @@ Bugs found and fixed: (1) a search with non-ASCII text (e.g. "Réservation", acc
 Privacy/cost/permission impact: none; the test server refuses STORE/EXPUNGE/COPY/MOVE, and the tests confirm IRIS never sends them
 Unresolved limitations: no TLS or OAuth in the harness; Gmail X-GM-RAW is only exercised by the fake
 Next action: owner adds a mail account for a live check
+### 2026-12-22 Owner setup script, pre-started tool workers (Claude)
+
+Date: 2026-12-22
+Capability IDs: CAP-04, CAP-07, phase 2 live-readiness
+PR / commit: branch `phase1/agent-loop` (`45656e2` tool workers; subject `[Claude] Add the owner setup script` for the rest)
+Status before -> after: unchanged statuses; live checks available to the owner
+Code paths changed: `iris/tools/executor.py` (`_Spare`), `iris/desktop/app.py`, `iris/owner_setup.py` (new), `README.md`, `tests/test_tool_prewarm.py`, `tests/test_owner_setup.py`
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> all OK
+Live/manual test + device/provider: Dell. Tools with pre-started workers 0.01-0.13 s (was ~0.55 s). `python -m iris.owner_setup --check` on the owner's laptop: AI model works; 3 calendars download (322, 520, 61 events); email not set up; calls not set up; About me has 11 facts, People empty; BitLocker needs an admin terminal to check
+Privacy/cost/permission impact: workers stay one fresh process per call (never reused), discarded if settings changed, ended when the window closes, off outside the desktop app (IRIS_TOOL_PREWARM=0 disables). The setup script reuses the existing secret prompts and never prints secrets or exception text
+Unresolved limitations: council left at ~17-30 s (three rounds of similar length; cutting a round drops the visible peer review); Microsoft 365 sign-in not built
+Next action: owner runs `python -m iris.owner_setup`

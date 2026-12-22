@@ -1,5 +1,19 @@
 # I.R.I.S. v3 — Capable Laptop
 
+> **Owner setup: start here.** One guided pass sets up everything IRIS still needs from you and
+> checks each item live (it signs in to mail, downloads your calendars, asks the model service):
+>
+> ```bash
+> .venv\Scripts\python.exe -m iris.owner_setup
+> ```
+>
+> It walks through: email accounts (app passwords), calendar links, phone calls (install **ntfy**
+> on your phone and **Tailscale** on both devices first), your `IRIS/About me.md` note (people,
+> courses, professors), and disk encryption. It ends with a report of what works and what is left.
+> Add `--check` to only check and change nothing. Secrets are asked for without being shown and
+> never printed. School Microsoft 365 mail needs a Microsoft sign-in IRIS does not support yet; the
+> script says so rather than pretending it works.
+
 IRIS's identity, reasoning council, persistent memory and local tools, connected to
 the animated voice interface and streaming Fish Audio playback from the JARVIS prototype.
 It opens as its own **Windows desktop app**, with optional Google Chrome browser mode.
