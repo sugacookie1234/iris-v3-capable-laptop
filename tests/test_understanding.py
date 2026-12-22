@@ -117,6 +117,50 @@ class ParallelReadTests(unittest.TestCase):
         self.assertEqual(peak[0], 1)
 
 
+class SelfCheckTests(unittest.TestCase):
+    setUp, tearDown = agent_loop.AgentLoopTests.setUp, agent_loop.AgentLoopTests.tearDown
+    brain, task_titles = agent_loop.AgentLoopTests.brain, agent_loop.AgentLoopTests.task_titles
+
+    def test_a_when_question_that_gave_up_is_looked_up_and_answered_again(self):
+        brain, provider = self.brain([
+            calls(("tasks_create", {"title": "print the lab report"})),
+            answer("Added. I don't see when the report is due. Could you tell me?"),
+            answer("Added, sir. The lab report is due Thursday at 17:00."),
+        ])
+        result = brain.respond("Add a task to print the lab report and tell me when the report is due.")
+        self.assertEqual(result.text, "Added, sir. The lab report is due Thursday at 17:00.")
+        names = [r.plan.spec.name for r in result.tool_results if r.plan is not None]
+        self.assertEqual(names, ["tasks_create", "tasks_list"])          # the host read the list itself
+        last = provider.requests[-1]
+        self.assertFalse(last.tools)                                     # no changes during the check
+        self.assertIn("[IRIS self-check]", last.messages[-1].content)
+
+    def test_giving_up_is_recognised_in_its_usual_wordings(self):
+        from iris.brain.engine import GAVE_UP
+        for reply in ("I don't have calendar access in this session, so I can't tell you when the call is.",
+                      "If you have the date and time, let me know and I can add it.",
+                      "I couldn't find a due date for it.", "When is it due, sir?"):
+            self.assertTrue(GAVE_UP.search(reply), reply)
+        for reply in ("Added, sir. The call is tomorrow at 14:00.", "The report is due Thursday at 17:00."):
+            self.assertFalse(GAVE_UP.search(reply), reply)
+
+    def test_a_complete_answer_is_left_alone(self):
+        brain, provider = self.brain([calls(("tasks_create", {"title": "x"})), answer("Added, sir.")])
+        brain.respond("Add a task to call the bank")
+        self.assertEqual(len(provider.requests), 2)                      # no extra model call
+
+    def test_task_titles_drop_a_trailing_question(self):
+        brain, _ = self.brain([calls(("tasks_create", {"title": "whatever"})), answer("Done.")])
+        brain.respond("Add a task to prepare questions for the call, and tell me when the call is.")
+        self.assertEqual(self.task_titles(), ["prepare questions for the call"])
+
+    def test_several_tasks_in_one_message_get_their_own_titles(self):
+        brain, _ = self.brain([calls(("tasks_create", {"title": "buy milk"}), ("tasks_create", {"title": "call the bank"})),
+                               answer("Both added.")])
+        brain.respond("Add tasks to buy milk and to call the bank.")
+        self.assertEqual(sorted(self.task_titles()), ["buy milk", "call the bank"])
+
+
 class DateFactTests(unittest.TestCase):
     def test_weekdays_are_computed_for_explicit_dates(self):
         from iris.brain.engine import date_facts

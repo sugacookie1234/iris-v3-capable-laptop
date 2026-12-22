@@ -146,13 +146,21 @@ class OpenAICompatibleProvider:
             from iris.usage import default_usage
             self._usage = default_usage()
         from iris.usage import ProviderLimitError
-        try:
-            with self._usage.reserve('research' if request.web_search else 'model'):
-                return self._generate(request)
-        except ProviderLimitError as exc:
-            raise self._error(str(exc)) from None
+        for attempt in range(2):
+            try:
+                with self._usage.reserve('research' if request.web_search else 'model'):
+                    # A retry lets the model think: with reasoning off it sometimes returns nothing
+                    # for the same request again (seen on super, 2026-12-22).
+                    return self._generate(request, allow_reasoning=bool(attempt))
+            except ProviderLimitError as exc:
+                raise self._error(str(exc)) from None
+            except OpenAICompatibleError as exc:
+                # Free models occasionally return an empty message (no text, no tool call). Nothing
+                # was shown or done, so one immediate retry is safe; other errors are not retried.
+                if attempt or "contained no text content" not in str(exc):
+                    raise
 
-    def _generate(self, request: LLMRequest) -> LLMResponse:
+    def _generate(self, request: LLMRequest, allow_reasoning: bool = False) -> LLMResponse:
         payload = {
             "model": request.model,
             "messages": [self._serialize_message(message) for message in request.messages],
@@ -179,7 +187,8 @@ class OpenAICompatibleProvider:
         # These voice models support disabling hidden reasoning, which is most of their wait
         # (super: first words 4.5 s -> 0.6 s; docs/MODEL_BENCHMARK.md). Keep other models and
         # providers on their own defaults, including council roles.
-        if self._base_url == "https://openrouter.ai/api" and request.model in NO_HIDDEN_REASONING:
+        if (self._base_url == "https://openrouter.ai/api" and request.model in NO_HIDDEN_REASONING
+                and not allow_reasoning):
             payload["reasoning"] = {"effort": "none"}
             payload["max_tokens"] = max(1200, request.options.max_tokens)
         if request.tools:

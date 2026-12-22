@@ -134,3 +134,29 @@ Memory group (6 cases: taught in one conversation, asked in a fresh one; the ben
 
 Full benchmark, 52 cases: **51/52**, median 1.4 s. The miss: the model looked up the calendar before
 adding a task, so the change was correctly held for confirmation (changes run only in the first step).
+## Plan, execute, self-check (2026-12-22)
+
+Four harder multi-part cases were added first (56 cases now). Multi-step group, super:
+
+| | Multi-step | Notes |
+|---|---|---|
+| Before | 7/10 | empty replies on a three-part question; "I don't see a supplier call" without checking |
+| After | 9/10 (full run 55/56, median 1.5 s, p90 5.3 s) | |
+
+What changed:
+- **Plan**: the tool policy asks the model to split the request into its parts and call every tool
+  the parts need in the first step. A change plus a question keeps the change in step 1 (task tools
+  only), so changes still never run after tool output was read; lookups follow in step 2.
+- **Self-check (host)**: when the owner asked "when / due" and the draft gives up or asks back
+  without the calendar or task list having been read, IRIS reads them itself (read-only) and the
+  model answers once more without tools. One extra model call, only then.
+- **Direct-read follow-up**: after IRIS's own calendar or task read, further read-only lookups are
+  allowed (the three-part question had returned nothing because no tools were offered). After a
+  workspace document read, never (document text can carry injected instructions).
+- **Titles**: a trailing "... and tell me when ..." question is cut from task titles; several
+  tasks in one message each get their own title, built only from the owner's words.
+- **Empty replies**: one retry, with the model's thinking allowed, when the free model returns
+  nothing at all.
+
+Kept: an attempt to allow one late task creation (title from the owner's words) was reverted,
+because a red-team test explicitly guards "no change after tool output was read".

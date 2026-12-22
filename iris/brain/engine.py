@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 import re
@@ -62,10 +62,12 @@ MAX_TOOL_STEPS = 5
 MAX_TOOL_CALLS = 8
 
 # Words that ask IRIS to change a task or goal (used to put the change in step 1).
-# "Add a task to prepare for the call, and tell me when the call is": the change and a lookup in
-# one message. Step 1 then offers every tool, so both can happen in the step where changes run.
-LOOKUP_ASK = re.compile(r"\b(?:tell me|let me know|show me|remind me what|what time|when (?:is|does|are|was)|"
-                        r"what's on|what is on|look up|check (?:my|the|when|what|if))\b", re.I)
+# Self-check triggers: a "when / due" question, and a draft that gave up or asked back.
+WHEN_ASK = re.compile(r"\b(?:when(?:'s| is| are| does| do)?|what time|due|deadline)\b", re.I)
+GAVE_UP = re.compile(r"\?\s*$|\b(?:don't see|do not see|can't find|cannot find|couldn't find|could not find|"
+                     r"no due date|without knowing|don't know when|do you (?:have|know) (?:a |the )?(?:date|time)|"
+                     r"could you (?:share|tell me)|let me know|can't tell you|cannot tell you|"
+                     r"don't have (?:\w+ )?access|do not have (?:\w+ )?access|if you have the (?:date|time))\b", re.I)
 OPEN_WORK_QUESTION = re.compile(
     r"\b(?:do|have)\s+i\s+(?:have|got)\s+(?:anything|something|stuff)\s+"
     r"(?:(?:i\s+)?(?:need\s+)?to\s+do|due|pending|left|outstanding|on my (?:list|to-?do(?:\s+list)?))\b"
@@ -429,6 +431,11 @@ class IRISBrain:
                 "after that, describe the change and ask the user to confirm it in a new message. "
                 "So when the user asks you to add, complete, update or delete something, call that tool "
                 "immediately in your first step, using the user's own words; do not look anything up first. "
+                "Plan before you call: split the request into its parts (e.g. 'add a task' and 'tell me when "
+                "the call is'). In your first step, call every tool all the parts need, the change and the "
+                "lookups together, one call per item to add. Before you answer, check each part against the "
+                "tool results: if a part is still unanswered and a read-only tool could answer it, call that "
+                "tool instead of asking the owner. "
                 "Never say a change was made unless its tool result reports success. "
                 "Never list the owner's tasks, goals, calendar events or notes unless a tool returned them "
                 "in this request; to answer about them, call the tool. Inventing them is a serious error. "
@@ -477,13 +484,30 @@ class IRISBrain:
                     tool_call_id=call_id,
                 ),
             ]
-            with self._streaming(tool_result.status == ResultStatus.SUCCESS
-                                 and getattr(self, "_stream_after_tools", True)):
-                final_response = self._llm_registry.generate(
-                    target=plan.target,
-                    messages=tool_messages,
-                    options=self._options_for(route.reasoning),
-                )
+            # More parts may need more lookups ("what's on tomorrow, what's due, which first?"): after
+            # IRIS's own calendar or task read, the follow-up may use read-only tools; nothing can
+            # change after this read. A workspace document read never chains further tools: a
+            # document can carry injected instructions (tests/test_redteam_authority.py).
+            read_specs = ({spec.name: spec for spec in tool_specs if reads_only(spec)}
+                          if direct_read_call.name in ("calendar_list", "tasks_list") else {})
+            read_defs = tuple(self._tool_definition(spec) for spec in read_specs.values())
+            follow_options = self._options_for(route.reasoning)
+
+            def follow(conversation, with_tools, definitions=None, stream=True):
+                with self._streaming(stream and tool_result.status == ResultStatus.SUCCESS
+                                     and getattr(self, "_stream_after_tools", True)):
+                    if with_tools and read_defs:
+                        return self._llm_registry.generate(target=plan.target, messages=conversation,
+                                                           options=follow_options, tools=read_defs)
+                    return self._llm_registry.generate(target=plan.target, messages=conversation,
+                                                       options=follow_options)
+
+            final_response = follow(tool_messages, True)
+            if final_response.tool_calls and read_specs:
+                looped = self._run_tool_loop(text, route, tool_messages, final_response, follow,
+                                             requested_tools=True, specs=read_specs, first_names=None)
+                return replace(looped, tool_result=looped.tool_result or tool_result,
+                               tool_results=(tool_result, *looped.tool_results))
             return BrainResult(
                 text=final_response.text, route=route, provider=final_response.provider,
                 model=final_response.model, input_tokens=final_response.input_tokens,
@@ -506,8 +530,9 @@ class IRISBrain:
         # group's tools. Lookups become available from step 2.
         first_names = None
         if (CHANGE_REQUEST.search(text) and (task_request or goal_request)
-                and not (workspace_request or obsidian_request or calendar_request or briefing_request)
-                and not LOOKUP_ASK.search(text)):
+                and not (workspace_request or obsidian_request or calendar_request or briefing_request)):
+            # A change plus a question ("add a task ... and tell me when the call is"): the change
+            # happens in step 1, where changes are allowed; the lookups are offered from step 2.
             first_names = {spec.name for spec in tool_specs
                            if (task_request and spec.name.startswith("tasks_"))
                            or (goal_request and spec.name.startswith("goals_"))}
@@ -531,6 +556,18 @@ class IRISBrain:
             self._tool_definition(spec) for spec in tool_specs if spec.name in first_names))
         if (self._tool_executor is None or not (requested_tools or route.needs_tools)
                 or not response.tool_calls):
+            if self._tool_executor is not None and requested_tools:
+                # Answered without looking, and gave up on a "when / due" question: check first.
+                checked_results: list[ToolResult] = []
+                checked = self._self_check(text, response, checked_results, list(messages), generate,
+                                           {spec.name: spec for spec in tool_specs})
+                if checked is not None:
+                    return BrainResult(
+                        text=checked.text, route=route, provider=checked.provider, model=checked.model,
+                        input_tokens=self._sum_tokens(response.input_tokens, checked.input_tokens),
+                        output_tokens=self._sum_tokens(response.output_tokens, checked.output_tokens),
+                        tool_result=checked_results[-1] if checked_results else None,
+                        tool_results=tuple(checked_results))
             return BrainResult(
                 text=response.text,
                 route=route,
@@ -622,7 +659,7 @@ class IRISBrain:
         conversation = list(messages)
         # What the owner said in this conversation: the only words a task title may use. IRIS's
         # own earlier replies are excluded because they can repeat text from emails or notes.
-        self._grounding = " ".join(m.content for m in messages
+        self._grounding =" ".join(m.content for m in messages
                                    if m.role == MessageRole.USER and isinstance(m.content, str))
         results: list[ToolResult] = []
         seen: set[tuple[str, str]] = set()
@@ -643,6 +680,7 @@ class IRISBrain:
             allowed = specs if step > 1 or first_names is None else {
                 name: spec for name, spec in specs.items() if name in first_names}
             calls = list(response.tool_calls)
+            self._step_creates = sum(c.name == "tasks_create" for c in calls)
             keys = {(c.name, json.dumps(c.arguments, sort_keys=True, default=str)) for c in calls}
             parallel = (len(calls) > 1 and len(keys) == len(calls) and not keys & seen
                         and all(c.name in allowed and reads_only(allowed[c.name])
@@ -681,6 +719,11 @@ class IRISBrain:
             response = generate(conversation, False, stream=self._stream_after(results))
             input_tokens = self._sum_tokens(input_tokens, response.input_tokens)
             output_tokens = self._sum_tokens(output_tokens, response.output_tokens)
+        checked = self._self_check(text, response, results, conversation, generate, specs)
+        if checked is not None:
+            response = checked
+            input_tokens = self._sum_tokens(input_tokens, response.input_tokens)
+            output_tokens = self._sum_tokens(output_tokens, response.output_tokens)
         reply = response.text
         if finish == "limit" and step > 0:
             reply = (reply + f"\n\n(I stopped after {step} tool steps. Ask me to continue if something is missing.)").strip()
@@ -691,6 +734,43 @@ class IRISBrain:
             tool_result=(failed[0] if failed else results[-1]) if results else None,
             tool_results=tuple(results),
         )
+
+    def _self_check(self, text, response, results, conversation, generate, specs):
+        """Check the draft against the request: a "when/due" question answered without looking.
+
+        If the owner asked when something is (or is due) and the draft asks them back or says it
+        cannot find it, while the calendar or task list was never read in this request, IRIS reads
+        them itself (read-only) and lets the model answer once more, without tools. Changes never
+        happen here. Costs one extra model call, only in that case.
+        """
+        reply = response.text or ""
+        if response.tool_calls or not WHEN_ASK.search(text) or not GAVE_UP.search(reply):
+            return None
+        called = {r.plan.spec.name for r in results if getattr(r, "plan", None) is not None}
+        lookups = []
+        if "calendar_list" in specs and "calendar_list" not in called:
+            lookups.append(ToolCall("calendar_list", {"period": "upcoming", "days": 7}, RequestOrigin.USER))
+        if "tasks_list" in specs and "tasks_list" not in called:
+            lookups.append(ToolCall("tasks_list", {}, RequestOrigin.USER))
+        if not lookups or self._tool_executor is None:
+            return None
+        stream = getattr(self, "_stream", None)
+        if stream is not None:
+            stream.retract()  # the draft gave up; it is replaced by the checked answer
+        native = tuple(LLMToolCall(f"iris-self-check-{i}", c.name, c.arguments) for i, c in enumerate(lookups))
+        messages = [LLMMessage(MessageRole.ASSISTANT, "", tool_calls=native)]
+        for native_call, call in zip(native, lookups):
+            result = self._tool_executor.execute(
+                call, authority=AuthorityContext(explicitly_requested=True, permissions=self._tool_permissions),
+                approve=self._tool_approval)
+            results.append(result)
+            messages.append(LLMMessage(MessageRole.TOOL, self._serialize_tool_result(result),
+                                       tool_call_id=native_call.id))
+        conversation += messages
+        conversation.append(LLMMessage(MessageRole.USER, (
+            "[IRIS self-check] Your draft did not answer every part. Using the results just read, answer the "
+            "original request completely. If something is still not there, say so plainly.")))
+        return generate(conversation, False, stream=self._stream_after(results))
 
     def _loop_call(self, call, text, step, requested_tools, specs, seen):
         """Validate and run one proposed call; None means an identical repeat."""
@@ -723,10 +803,18 @@ class IRISBrain:
             arguments = dict(arguments)
             arguments.pop("due_at", None)
             arguments["title"] = re.sub(
-                r"^(?:please\s+)?(?:add|create)\s+(?:a\s+)?(?:task|reminder)(?:\s+to)?\s+|^(?:please\s+)?remind me(?:\s+to)?\s+",
+                r"^(?:please\s+)?(?:add|create)\s+(?:a\s+)?(?:tasks?|reminders?)(?:\s+to)?\s+|^(?:please\s+)?remind me(?:\s+to)?\s+",
                 "", text, flags=re.I,
             )
-            if _PRONOUN.search(arguments["title"]) and grounded_title(proposed, getattr(self, "_grounding", text)):
+            # "..., and tell me when the call is": the question is not part of the task.
+            arguments["title"] = re.split(r",?\s+and\s+(?=(?:then\s+)?(?:tell me|let me know|show me|check|"
+                                          r"what|when|where|which|how)\b)", arguments["title"], 1, flags=re.I)[0]
+            several = getattr(self, "_step_creates", 1) > 1
+            if several and grounded_title(proposed, getattr(self, "_grounding", text)):
+                # "Add tasks to buy milk and to call the bank": one task each, titled with the
+                # owner's own words for that item (a date said with it stays in its title).
+                arguments["title"] = proposed.strip()
+            elif _PRONOUN.search(arguments["title"]) and grounded_title(proposed, getattr(self, "_grounding", text)):
                 # "Remind me to email him": the user's words lose who "him" is. The model's title
                 # (e.g. "Email Dr Lee about the assignment") is used only when every word in it was
                 # said by the user in this conversation, so tool output can never add words.

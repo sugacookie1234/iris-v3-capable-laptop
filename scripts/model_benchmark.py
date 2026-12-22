@@ -135,7 +135,8 @@ CASES = [
                            "Remind me to email him about the assignment tomorrow"], [task_with("lee")]),
 
     # multi-step: several facts or tools combined
-    ("multi-step", "free hour", "Find me a free hour tomorrow afternoon between 1 and 6 pm.", [clock(15)]),
+    ("multi-step", "free hour", "Find me a free hour tomorrow afternoon between 1 and 6 pm.",
+     [matches(r"\b(?:15:00|3(?::00)?\s*(?:p\.?m\.?)?\s*(?:to|-|–|until)\s*4(?::00)?\s*p\.?m|3(?::00)?\s*p\.?m)")]),
     ("multi-step", "before the call", "What should I get done before my supplier call tomorrow?",
      [clock(14), any_of("checklist", "launch", "sample", "mugs", "supplier")]),
     ("multi-step", "task + time", "Add a task to prepare questions for the supplier call, and tell me when the call is.",
@@ -145,6 +146,15 @@ CASES = [
     ("multi-step", "study plan", "Draft a short study plan for my COMP 248 assignment using my free time before it's due.",
      [has("COMP 248"), any_of(IN_TWO.strftime("%A"), "due")]),
     ("multi-step", "clashes", "Do I have any clashes this week?", [has("physics lab"), has("shift")]),
+    ("multi-step", "three parts", "What's on my calendar tomorrow, what's due in the next three days, and which should I do first?",
+     [has("Northwind"), has("lab report"), has("COMP 248")]),
+    ("multi-step", "two tasks", "Add tasks to buy milk and to call the bank.",
+     [lambda r, c: any("milk" in t.lower() and "bank" not in t.lower() for t in c["tasks"]),
+      lambda r, c: any("bank" in t.lower() and "milk" not in t.lower() for t in c["tasks"])]),
+    ("multi-step", "order and gap", "Tomorrow, is my supplier call before or after the study group, and how much time is between them?",
+     [has("after"), matches(r"\b(?:no (?:gap|time|break)|back[- ]to[- ]back|right after|immediately|0 (?:minutes|hours))\b")]),
+    ("multi-step", "task + due", "Add a task to print the lab report and tell me when the report is due.",
+     [task_with("print"), clock(17)]),
 
     # follow-up: needs the conversation so far
     ("follow-up", "birthday", [("user", "My sister's birthday is on 3 January."), ("assistant", "Noted, sir."),
