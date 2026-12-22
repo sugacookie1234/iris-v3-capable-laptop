@@ -143,6 +143,32 @@ def _ok(response, account: MailAccount, what: str):
     return data
 
 
+def _uid_search(client, account, criteria: list) -> list[bytes]:
+    """UID SEARCH where a value may be non-ASCII (names, French or Vietnamese words).
+
+    imaplib sends arguments as ASCII and allows one literal per command, so one non-ASCII value is
+    sent as a UTF-8 literal with CHARSET UTF-8; any further non-ASCII ones are dropped from the
+    server search and returned for the caller to filter on locally.
+    """
+    plain, wide = [], []
+    i = 0
+    while i < len(criteria):
+        key = criteria[i]
+        value = criteria[i + 1] if key in ("FROM", "TEXT", "X-GM-RAW", "SINCE") else None
+        if value is not None and not value.isascii():
+            wide.append((key, value))
+        else:
+            plain += [key] + ([_quote(value) if key != "SINCE" else value] if value is not None else [])
+        i += 2 if value is not None else 1
+    if wide:
+        key, value = wide[0]
+        client.literal = value.encode("utf-8")
+        data = _ok(client.uid("SEARCH", "CHARSET", "UTF-8", *plain, key), account, "search")
+    else:
+        data = _ok(client.uid("SEARCH", *plain), account, "search")
+    return (data[0] or b"").split(), wide[1:]
+
+
 def _quote(value: str) -> str:
     """An IMAP quoted string; control characters are refused rather than smuggled."""
     if any(ord(c) < 32 for c in value):
@@ -248,12 +274,15 @@ def _summary(account, uid, flags, message, zone) -> dict:
 def _parse_fetch(data) -> list[tuple[str, str, bytes]]:
     """(uid, flags, raw bytes) from an IMAP FETCH response."""
     found = []
-    for item in data:
+    for index, item in enumerate(data):
         if not isinstance(item, tuple) or len(item) < 2:
             continue
         head = item[0].decode("ascii", "replace") if isinstance(item[0], bytes) else str(item[0])
         uid = re.search(r"UID (\d+)", head)
         flags = re.search(r"FLAGS \(([^)]*)\)", head)
+        if not flags and index + 1 < len(data) and isinstance(data[index + 1], bytes):
+            # Some servers send FLAGS after the message literal: b' FLAGS (\\Seen))'.
+            flags = re.search(r"FLAGS \(([^)]*)\)", data[index + 1].decode("ascii", "replace"))
         if uid:
             found.append((uid.group(1), flags.group(1) if flags else "", item[1]))
     return found
@@ -288,6 +317,8 @@ def search(accounts: dict[int, MailAccount], *, account: int | None = None, quer
                                     sender.strip())
         except MailError as error:
             problems.append(str(error))
+        except (imaplib.IMAP4.error, OSError):  # a dropped connection or BAD reply mid-search
+            problems.append(f"{item.label}: the mail server stopped responding during the search.")
     if problems and len(problems) == len(chosen):
         raise MailError(" ".join(problems))  # nothing was searched: never report "no messages"
     messages.sort(key=lambda m: m.pop("_sort"), reverse=True)
@@ -309,12 +340,12 @@ def _search_one(account, query, since, days, unread_only, limit, tz, factory, se
         if account.gmail:  # Gmail's own search syntax, e.g. from:prof@school.edu
             who = (f"from:{sender}" if re.fullmatch(r"[^@\s]+@[^@\s]+", sender) else f'from:"{sender}"') if sender else ""
             raw = " ".join(filter(None, [who, query, f"newer_than:{days}d", "is:unread" if unread_only else ""]))
-            criteria = ("X-GM-RAW", _quote(raw))
+            criteria = ["X-GM-RAW", raw]
         else:
-            criteria = ("SINCE", since) + (("UNSEEN",) if unread_only else ()) + (
-                ("FROM", _quote(sender)) if sender else ()) + (("TEXT", _quote(query)) if query else ())
-        data = _ok(client.uid("SEARCH", *criteria), account, "search")
-        uids = (data[0] or b"").split()[-limit:]
+            criteria = ["SINCE", since] + (["UNSEEN"] if unread_only else []) + (
+                ["FROM", sender] if sender else []) + (["TEXT", query] if query else [])
+        uids, local = _uid_search(client, account, criteria)
+        uids = uids[-limit * (3 if local else 1):]
         if not uids:
             return []
         fetched = _ok(client.uid("FETCH", b",".join(uids).decode(), "(UID FLAGS BODY.PEEK[]<0.32768>)"),
@@ -322,6 +353,10 @@ def _search_one(account, query, since, days, unread_only, limit, tz, factory, se
         found = []
         for uid, flags, raw in _parse_fetch(fetched):
             message = email.message_from_bytes(raw, policy=default_policy)
+            if any(value.lower() not in (str(message.get("From", "")) if key == "FROM" else
+                                         str(message.get("Subject", "")) + " " + _body_text(message)).lower()
+                   for key, value in local):
+                continue  # a second non-ASCII criterion, checked here instead of on the server
             summary = _summary(account, uid, flags, message, tz)
             try:
                 stamp = parsedate_to_datetime(str(message.get("Date", ""))).timestamp()
@@ -436,8 +471,7 @@ def _latest_from(client, account, sender: str):
     if not isinstance(sender, str) or not sender.strip() or len(sender) > 200:
         return None
     _ok(client.select("INBOX", readonly=True), account, "open the inbox")
-    data = _ok(client.uid("SEARCH", "FROM", _quote(sender.strip())), account, "search")
-    uids = (data[0] or b"").split()
+    uids, _ = _uid_search(client, account, ["FROM", sender.strip()])
     if not uids:
         return None
     fetched = _parse_fetch(_ok(client.uid("FETCH", uids[-1].decode(),

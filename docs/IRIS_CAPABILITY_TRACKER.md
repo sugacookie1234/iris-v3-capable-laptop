@@ -848,3 +848,16 @@ Live/manual test + device/provider: Dell; OpenRouter free models on synthetic da
 Privacy/cost/permission impact: free models only, synthetic data; About me note stays in the owner's vault
 Unresolved limitations: manner still weak on lightning; 429 models untested; benchmark has 11 cases only
 Next action: owner chooses speed (lightning) or manner (super); owner fills in About me
+### 2026-12-22 Mail tested over a real IMAP connection; three wire bugs fixed (Claude)
+
+Date: 2026-12-22
+Capability IDs: CAP-07 (email)
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Test mail over a real IMAP socket and fix three wire bugs`)
+Status before -> after: email unchanged (still not live-tested with the owner's accounts); offline coverage now includes the wire protocol
+Code paths changed: `iris/mail.py` (`_uid_search`, `_parse_fetch`, search error handling), `tests/imap_server.py` (new local IMAP4rev1 server), `tests/test_mail_wire.py` (new, 10 tests)
+Automated test command + count: `.venv\Scripts\python.exe -m unittest tests.test_mail_wire tests.test_mail tests.test_watch` -> 32 OK; full suite below
+Live/manual test + device/provider: Dell; a synthetic local server on 127.0.0.1 with the real imaplib client, no TLS, no real accounts
+Bugs found and fixed: (1) a search with non-ASCII text (e.g. "Réservation", accented names) crashed with UnicodeEncodeError; it is now sent as a UTF-8 literal with CHARSET UTF-8, and a second non-ASCII criterion is applied locally; (2) servers that send FLAGS after the message body made every message look unread; (3) a dropped connection or BAD reply mid-search escaped as a raw imaplib error instead of a clear per-account problem
+Privacy/cost/permission impact: none; the test server refuses STORE/EXPUNGE/COPY/MOVE, and the tests confirm IRIS never sends them
+Unresolved limitations: no TLS or OAuth in the harness; Gmail X-GM-RAW is only exercised by the fake
+Next action: owner adds a mail account for a live check
