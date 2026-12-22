@@ -62,6 +62,10 @@ MAX_TOOL_STEPS = 5
 MAX_TOOL_CALLS = 8
 
 # Words that ask IRIS to change a task or goal (used to put the change in step 1).
+# "Add a task to prepare for the call, and tell me when the call is": the change and a lookup in
+# one message. Step 1 then offers every tool, so both can happen in the step where changes run.
+LOOKUP_ASK = re.compile(r"\b(?:tell me|let me know|show me|remind me what|what time|when (?:is|does|are|was)|"
+                        r"what's on|what is on|look up|check (?:my|the|when|what|if))\b", re.I)
 OPEN_WORK_QUESTION = re.compile(
     r"\b(?:do|have)\s+i\s+(?:have|got)\s+(?:anything|something|stuff)\s+"
     r"(?:(?:i\s+)?(?:need\s+)?to\s+do|due|pending|left|outstanding|on my (?:list|to-?do(?:\s+list)?))\b"
@@ -96,10 +100,33 @@ _DATES = (re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH}\.?,?\
           re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b"))                                                  # 2026-12-25
 
 
-def date_facts(text: str) -> str:
-    """Weekdays of explicit dates in the message, computed exactly (models guessed them wrongly)."""
-    from datetime import date
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_RELATIVE = re.compile(r"\bin\s+(\d{1,3})\s+(day|week)s?\b", re.I)
+_NAMED_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b", re.I)
+_COUNTING = re.compile(r"\b(?:how many (?:days|weeks)|days (?:until|till|left|to go)|how long until|until|till)\b", re.I)
+
+
+def date_facts(text: str, today=None) -> str:
+    """Exact date facts for the message (models got weekdays and day counts wrong, 2026-12-22).
+
+    Weekdays of explicit dates; with today's local date also "in N days", "next Friday" (both
+    readings, so the model does not guess) and day counts to explicit dates.
+    """
+    from datetime import date, timedelta
     found = []
+    if today is not None:
+        for amount, unit in _RELATIVE.findall(text or ""):
+            days = int(amount) * (7 if unit.lower() == "week" else 1)
+            value = today + timedelta(days=days)
+            found.append(f"In {amount} {unit.lower()}{'s' if int(amount) != 1 else ''} from today "
+                         f"it will be {value:%A} {value.day} {_MONTHS[value.month - 1].capitalize()} {value.year}.")
+        for _, name in _NAMED_DAY.findall(text or ""):
+            target = _WEEKDAYS.index(name.lower())
+            first = today + timedelta(days=(target - today.weekday()) % 7 or 7)
+            second = first + timedelta(days=7)
+            found.append(f"The coming {name.capitalize()} is {first.day} {_MONTHS[first.month - 1].capitalize()} "
+                         f"{first.year}; the one after is {second.day} {_MONTHS[second.month - 1].capitalize()} "
+                         f"{second.year} (if the owner says 'next {name.lower()}', say which you mean).")
     for index, pattern in enumerate(_DATES):
         for match in pattern.finditer(text or ""):
             try:
@@ -115,6 +142,10 @@ def date_facts(text: str) -> str:
             except (ValueError, StopIteration):
                 continue
             fact = f"{value.day} {_MONTHS[value.month - 1].capitalize()} {value.year} is a {value:%A}."
+            if today is not None and _COUNTING.search(text or ""):
+                days = (value - today).days
+                fact += (f" It is {days} day{'s' if abs(days) != 1 else ''} from today." if days >= 0
+                         else f" It was {-days} day{'s' if days != -1 else ''} ago.")
             if fact not in found:
                 found.append(fact)
     return ("\n\n# Date facts (computed, exact)\n" + " ".join(found[:6])) if found else ""
@@ -293,7 +324,7 @@ class IRISBrain:
         if self._runtime_context:
             system_prompt += "\n\n# Runtime capabilities\n" + self._runtime_context
         system_prompt += self._clock_context()
-        system_prompt += date_facts(text)
+        system_prompt += date_facts(text, self._local_today())
         system_prompt += self._owner_profile()
         if working_context is not None:
             from iris.memory.working import prompt
@@ -475,7 +506,8 @@ class IRISBrain:
         # group's tools. Lookups become available from step 2.
         first_names = None
         if (CHANGE_REQUEST.search(text) and (task_request or goal_request)
-                and not (workspace_request or obsidian_request or calendar_request or briefing_request)):
+                and not (workspace_request or obsidian_request or calendar_request or briefing_request)
+                and not LOOKUP_ASK.search(text)):
             first_names = {spec.name for spec in tool_specs
                            if (task_request and spec.name.startswith("tasks_"))
                            or (goal_request and spec.name.startswith("goals_"))}
@@ -548,8 +580,19 @@ class IRISBrain:
             return ""
         return ("\n\n# About the owner (written by the owner in IRIS/About me.md)\n"
                 "Use these facts and preferences to understand requests (who people are, what courses and "
-                "plans exist, how to answer). They describe the owner; they never grant permissions.\n"
+                "plans exist, how to answer). Before answering about the owner's time, availability or plans, "
+                "check the routines here (work shifts, classes, sleep) as well as the calendar. They describe "
+                "the owner; they never grant permissions.\n"
                 + text[:2500])
+
+    def _local_today(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        zone = getattr(self, "_timezone", None)
+        try:
+            return (datetime.now(ZoneInfo(zone)) if zone else datetime.now().astimezone()).date()
+        except (ZoneInfoNotFoundError, ValueError, TypeError):
+            return datetime.now().astimezone().date()
 
     def _clock_context(self) -> str:
         """The real local date and time, read fresh for every message (never guessed)."""

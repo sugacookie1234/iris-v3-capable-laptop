@@ -126,6 +126,17 @@ class DateFactTests(unittest.TestCase):
         self.assertEqual(date_facts("See you on 31 February 2026"), "")   # not a real date
         self.assertEqual(date_facts("Good morning"), "")
 
+    def test_relative_dates_and_day_counts_from_today(self):
+        from datetime import date
+        from iris.brain.engine import date_facts
+        today = date(2026, 12, 22)  # a Tuesday
+        self.assertIn("In 10 days from today it will be Friday 1 January 2027.",
+                      date_facts("If my exam is in 10 days, what weekday is that?", today))
+        self.assertIn("It is 41 days from today.", date_facts("How many days until 1 February 2027?", today))
+        facts = date_facts("What's the date next Friday?", today)
+        self.assertIn("The coming Friday is 25 December 2026; the one after is 1 January 2027", facts)
+        self.assertNotIn("days from today", date_facts("Is 1 February 2027 a Monday?", today))
+
 
 class ProfileTests(unittest.TestCase):
     setUp, tearDown = agent_loop.AgentLoopTests.setUp, agent_loop.AgentLoopTests.tearDown

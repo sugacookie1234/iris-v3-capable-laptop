@@ -40,6 +40,24 @@ class BusyError(RuntimeError):
     pass
 
 
+# What the model is told in automatic mode (also used by scripts/model_benchmark.py).
+AUTOMATIC_CONTEXT = (
+    ' Automatic organization is enabled by the owner. A separate background organizer '
+    'captures clear commitments, deadlines, goals, useful notes and requested note edits '
+    'from the current user message. Do not ask the user to say "create a task" or offer '
+    'to create reminders for clear commitments. Automatic changes appear in Activity with Undo. '
+    'When the owner explicitly asks ("remind me to ...", "add a task ..."), call the task tool '
+    'yourself in this reply; that is how reminders are set, and never say you cannot set reminders. '
+    'Do not claim a new item was saved or scheduled until a tool result or the local records '
+    'below confirms it. Answer the substance of the conversation; unclear deadlines may '
+    'produce a clarification in Activity. Tasks with a date but no time use 23:59:59 local '
+    'time. Reminders appear 15 minutes before task deadlines; goal dates use 09:00 local. '
+    'The notebook creates organized Markdown notes and can add/update IRIS sections in '
+    'existing notes or move them when the user supplies exact paths. Local task and goal '
+    'tool writes have standing permission. Sending email and general screen automation remain unavailable.\n'
+)
+
+
 class DesktopRuntime:
     def __init__(self, settings=None, data_dir=None, brain=None):
         self.settings = effective_environment() if settings is None else dict(settings)
@@ -1035,18 +1053,7 @@ class DesktopRuntime:
                 return {'reply': 'Automatic organization and reminders are on.', 'route': 'LOCAL'}
             capture = not text.startswith('/') and mode == 'auto'
             if automatic_enabled(self.settings):
-                self.brain._runtime_context = self._base_context + (
-                    ' Automatic organization is enabled by the owner. A separate background organizer '
-                    'captures clear commitments, deadlines, goals, useful notes and requested note edits '
-                    'from the current user message. Do not ask the user to say "create a task" or offer '
-                    'to create reminders for clear commitments. Automatic changes appear in Activity with Undo. '
-                    'Do not claim a new item was saved or scheduled until a tool result or the local records '
-                    'below confirms it. Answer the substance of the conversation; unclear deadlines may '
-                    'produce a clarification in Activity. Tasks with a date but no time use 23:59:59 local '
-                    'time. Reminders appear 15 minutes before task deadlines; goal dates use 09:00 local. '
-                    'The notebook creates organized Markdown notes and can add/update IRIS sections in '
-                    'existing notes or move them when the user supplies exact paths. Local task and goal '
-                    'tool writes have standing permission. Sending email and general screen automation remain unavailable.\n'
+                self.brain._runtime_context = self._base_context + (AUTOMATIC_CONTEXT
                 ) + ('' if enabled else self.autonomy.context(text))
             else:
                 self.brain._runtime_context = self._base_context + ' Local task and goal writes ask for confirmation. Automatic organization is paused.'

@@ -100,3 +100,18 @@ time varies a lot on the free tier (the same request took 2-9 s).
 Not done: speaking sentences as they arrive. Words already spoken cannot be withdrawn, and the
 model sometimes writes a sentence before deciding to call a tool, so voice still waits for the
 final checked reply.
+## Intelligence benchmark: 46 cases (2026-12-22)
+
+`scripts/model_benchmark.py` now has 46 cases in 8 groups, each in a fresh synthetic world (a week
+of calendar events with a clash and a free hour, dated tasks, an About me note): core (the original
+11), multi-step, follow-up, clarify, dates, personal, honesty, manner. It uses the desktop app's
+automatic-mode description (`AUTOMATIC_CONTEXT`), since that is what the owner uses.
+
+| Run (super, reasoning off) | Score | Median | Notes |
+|---|---|---|---|
+| Baseline as first written | 37/46 | 1.7 s | 3 failures were check faults (centimetres, two readings of "next Friday", clarifications without "?") |
+| Baseline, checks fixed | 40/46 | | dates 3/6, follow-up 3/5, personal 4/5, multi-step 5/6 |
+| Round 1 | 44/46 | 1.6 s | date facts for "in N days", "next Friday", day counts; change + lookup in one message; About me routines; desktop wording in the benchmark |
+| Round 2 | **45/46** | 1.7 s | explicit "remind me to ..." now calls the task tool in automatic mode |
+
+The remaining miss varies between runs (free-model variance of about one case).
