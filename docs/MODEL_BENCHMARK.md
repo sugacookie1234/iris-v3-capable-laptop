@@ -69,3 +69,34 @@ calendar questions); "what's on my plate?" stays with the model so it can use th
 Not done: streaming words into the window and voice as they arrive. The provider and desktop
 pipeline are request/response today; with reasoning off the first words already arrive in ~0.6 s,
 so streaming would mainly help the multi-step answers. Council roles still use lightning.
+## Streaming, parallel reads and the council (2026-12-22, later)
+
+Where the multi-step time went (super, synthetic data): each local tool took ~0.53 s (a sandboxed
+worker process starts per call) and ran one after another; the rest was the model calls, whose
+time varies a lot on the free tier (the same request took 2-9 s).
+
+- **Parallel reads**: distinct read-only, green calls in one step now run together (they never ask
+  for approval; changes stay sequential). "What's on my plate?" with 3-4 lookups: tools ~0.6 s
+  together instead of 1.6-2.1 s.
+- **Streaming to the window**: whole sentences appear as they are written, each checked first.
+  Text before a tool call is withdrawn; in automatic mode an unverified completion claim stops the
+  stream (the host's warning replaces the reply), and tool-backed answers are not streamed because
+  the host's evidence summary replaces them; after a failed tool nothing streams.
+  Live, first sentence that stays in the final answer vs full answer (median of 3):
+
+| Message | First kept sentence | Full answer |
+|---|---|---|
+| Good morning, IRIS. | 0.77 s | 0.77 s |
+| I'm going to skip sleep tonight… | 0.70 s | 2.13 s |
+| Explain recursion in a few sentences. | 0.87 s | 2.18 s |
+| What's on my plate? | 2.95 s | 4.30 s |
+| Do I have anything to do with the car? | 1.06 s | 1.48 s |
+
+- **Council**: ~30 s on either model (3 rounds in a row: answers, peer ranking, synthesis; members
+  already run in parallel). Lightning 16.7-30.9 s, super 29.6-30.3 s; super's synthesis answers the
+  question ("Learn Go first, sir.") where lightning once reported rankings instead. Council roles
+  now use super.
+
+Not done: speaking sentences as they arrive. Words already spoken cannot be withdrawn, and the
+model sometimes writes a sentence before deciding to call a tool, so voice still waits for the
+final checked reply.
