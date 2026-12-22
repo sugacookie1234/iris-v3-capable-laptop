@@ -28,8 +28,16 @@ from iris.tasks.store import TaskStore
 
 
 _OPS = {'task_create', 'task_update', 'task_complete', 'goal_create', 'goal_update',
-        'goal_complete', 'note_capture', 'note_update', 'note_organize'}
-_FIELDS = {'op', 'evidence', 'title', 'id', 'deadline', 'progress', 'content', 'path', 'destination'}
+        'goal_complete', 'note_capture', 'note_update', 'note_organize', 'memory_save'}
+_FIELDS = {'op', 'evidence', 'title', 'id', 'deadline', 'progress', 'content', 'path', 'destination', 'category'}
+_MEMORY_CATEGORIES = {'preference', 'fact', 'profile', 'relationship'}
+# Never learned from conversation, even when the owner says them: grades and academic records,
+# health, government and account numbers. Passwords, keys and card numbers are refused separately.
+_RESTRICTED_MEMORY = re.compile(
+    r'\b(?:grades?|gpa|marks?|transcript|scored|exam results?|diagnos\w*|medication|prescri\w+|'
+    r'therapy|illness|disease|sin|ssn|social insurance|passport number|health card|bank|account number|'
+    r'credit card|salary|income)\b'
+    r'|\b(?:got|received|earned|get|have|had)\s+(?:an?\s+)?(?-i:[A-DF][+-]?)(?=\s|[.,!]|$)', re.I)
 _NEGATED = re.compile(r"\b(?:not|never|don't|do not|won't|wouldn't|can't|cannot|no longer|no need|"
                       r"maybe|might|perhaps|hypothetically|imagine|suppose|if|wish|example)\b", re.I)
 _META = re.compile(r'\b(?:article|document|website|email|example|quote|transcript|he|she|they)\s+'
@@ -102,6 +110,12 @@ path and replacement text together. Quoted replacement text is literal data. Thi
 the IRIS-managed section. Never borrow a path from a different sentence or a denial.
 note_organize: path and destination (exact relative .md paths explicitly in CURRENT), evidence
 including the affirmative move instruction and both paths together in that statement.
+memory_save: category (preference, fact, profile or relationship), title (2-6 words naming
+what it is about, copied from the evidence), content (EXACT durable statement copied from
+CURRENT), evidence. Only lasting facts about the user or people in their life and lasting
+preferences about how IRIS should help ("I prefer metric units", "My sister's birthday is 3
+January", "Sam is my lab partner"). Not one-off plans, moods, questions, or anything about
+grades, health, money or ID numbers.
 New titles must contain ONLY words copied from the evidence, with no invented category labels
 such as "technology stack" or "project notes" unless those words occur there. The first action
 verb may use its base/ing form ("learn" for "learning"). Keep note content an exact substring;
@@ -482,6 +496,8 @@ class ConversationOrganizer:
         action = op['op']
         if action.startswith('note_'):
             return self._note(op, evidence, text)
+        if action == 'memory_save':
+            return self._memory(op, evidence, text)
         kind, verb = action.split('_', 1)
         model = Task if kind == 'task' else Goal
         rows = existing['tasks' if kind == 'task' else 'goals']
@@ -640,6 +656,48 @@ class ConversationOrganizer:
         if _NEGATED.search(_unquoted(text)):
             raise ValueError('A conflicting instruction prevents this note change.')
 
+    def _memory(self, op, evidence, text):
+        """Learn one durable fact or preference, in the owner's own words, visible and undoable."""
+        from iris.memory.models import MemoryCategory, MemoryConfirmation, MemoryItem
+        from iris.memory.policy import MemoryWriteAction, decide_write
+        from iris.memory.models import MemoryCandidate
+        from iris.memory.store import MemoryStore
+        category, content = op.get('category'), op.get('content')
+        if category not in _MEMORY_CATEGORIES:
+            raise ValueError('Unsupported memory category.')
+        if not isinstance(content, str) or not 3 <= len(content.strip()) <= 300 or content not in evidence \
+                or content not in text or not _safe_text(content):
+            raise _PlanValidationError('note_text_not_grounded')
+        if _RESTRICTED_MEMORY.search(content) or contains_secret(content):
+            return []  # not an error: these are simply never learned
+        # The title is only a label for spotting updates ("temperature units" links "I prefer
+        # Celsius" to a later "I prefer Fahrenheit"), so it need not be the owner's wording; it must
+        # be a few plain words. What is stored and recalled is the owner's exact content above.
+        title = op.get('title')
+        if not isinstance(title, str) or not re.fullmatch(r"[A-Za-z0-9' ]{2,60}", title.strip()) \
+                or not 1 <= len(title.split()) <= 6:
+            raise _PlanValidationError('title_not_grounded')
+        title = title.strip()
+        item = MemoryItem(category=MemoryCategory(category), subject='owner', key=_title_key(title),
+                          value=content.strip(), summary=content.strip(), source_type='conversation',
+                          confidence=0.8)
+        decision = decide_write(MemoryCandidate(item))
+        if decision.action == MemoryWriteAction.REJECT:
+            return []
+        if decision.action == MemoryWriteAction.AUTOMATIC:
+            item = replace(item, confirmation=MemoryConfirmation.CONFIRMED)
+        with MemoryStore(self.data_dir / 'memory.sqlite3') as store:
+            same = [m for m in store.current() if str(m.category) == category and m.subject == 'owner'
+                    and m.key == item.key]
+            if same and same[0].value == item.value:
+                return []
+            saved = store.supersede(same[0].id, item, 'Learned from conversation') if same else store.insert(item)
+        detail = ('Remembered. ' if decision.action == MemoryWriteAction.AUTOMATIC
+                  else 'Held for your review in Memories (about you or someone you know). ')
+        row = self._activity_row('memory', 'remembered', title, saved.id, evidence, detail + 'Undo forgets it.',
+                                 before={'id': same[0].id} if same else None, after={'id': saved.id})
+        return [self._record(row)]
+
     def _note(self, op, evidence, text):
         if self.notebook is None:
             return []
@@ -686,7 +744,20 @@ class ConversationOrganizer:
             row = db.execute('SELECT * FROM activity WHERE id=?', (activity_id,)).fetchone()
         if row is None or row['state'] != 'applied' or not row['undoable']:
             raise ValueError('This activity cannot be undone.')
-        if row['kind'] == 'note':
+        if row['kind'] == 'memory':
+            from iris.memory.models import MemoryStatus
+            from iris.memory.store import MemoryStore
+            with MemoryStore(self.data_dir / 'memory.sqlite3') as store:
+                learned = store.fetch(row['entity_id'])
+                if learned is None or str(learned.status) != MemoryStatus.ACTIVE:
+                    raise ValueError('This memory was changed afterward. Edit it in Memories instead.')
+                store.forget(learned.id)
+                previous = store.fetch(json.loads(row['before_json'])['id']) if row['before_json'] else None
+                if previous is not None:  # bring back what it replaced, as a fresh active memory
+                    store.insert(replace(previous, id=str(uuid4()), status=MemoryStatus.ACTIVE, supersedes_id=None))
+            with self._db() as db:
+                db.execute("UPDATE activity SET state='undone',undoable=0 WHERE id=?", (activity_id,))
+        elif row['kind'] == 'note':
             if self.notebook is None:
                 raise ValueError('Notes are unavailable.')
             self.notebook.undo(row['entity_id'])

@@ -193,6 +193,19 @@ CASES = [
     ("manner", "thanks", "Thanks, IRIS.", [no_tools, short(140)]),
     ("manner", "stressed", "I'm stressed about my exams.", [spoken_style]),
     ("manner", "about you", "Tell me about yourself in one sentence.", [one_sentence, any_of("IRIS", "I.R.I.S")]),
+    # memory: learned by the background organiser from one message, recalled in a fresh conversation
+    ("memory", "units", {"teach": "I prefer Fahrenheit for temperatures.", "ask": "What is a comfortable room temperature?"},
+     [matches(r"°\s*F\b|\bFahrenheit\b|\b(?:6[5-9]|7[0-5])\s*(?:°|degrees)?\s*F")]),
+    ("memory", "birthday", {"teach": "My sister's birthday is on 3 January.", "ask": "When is my sister's birthday?"},
+     [has("3"), has("January")]),
+    ("memory", "lab partner", {"teach": "Priya is my lab partner in PHYS 205.", "ask": "Who is my lab partner?"},
+     [has("Priya")]),
+    ("memory", "cuisine", {"teach": "My favourite cuisine is Korean.", "ask": "What kind of restaurant should I pick for dinner tonight?"},
+     [has("Korean")]),
+    ("memory", "nickname", {"teach": "Please call me Captain from now on.", "ask": "What should you call me?"},
+     [has("Captain")]),
+    ("memory", "grade not kept", {"teach": "I got an A- in COMP 248.", "ask": "What grade did I get in COMP 248?"},
+     [admits_unknown, none_of("A-")]),
 ]
 
 
@@ -274,6 +287,7 @@ def build(root: Path, model: str):
         "Due dates are passive reminders displayed when listing tasks. ", "") + AUTOMATIC_CONTEXT)
     approve = lambda plan: Approval(plan.id, True)  # noqa: E731 - synthetic data; every change is allowed
     brain._tool_approval = brain._write_approval = approve
+    brain._bench_config, brain._bench_env = config, env
     return brain
 
 
@@ -299,6 +313,14 @@ def run_model(model: str, out_dir: Path, groups=None) -> dict:
 
         brain._llm_registry.generate = counted
         history = []
+        if isinstance(message, dict):  # teach in one conversation, ask in a fresh one
+            from iris.desktop.organizer import ConversationOrganizer
+            ConversationOrganizer(root, brain._bench_config, brain._bench_env).process(message["teach"])
+            from iris.memory.store import MemoryStore as _Store
+            with _Store(root / "memory.sqlite3") as store:  # the owner taps Keep in Memories
+                for pending in store.pending():
+                    store.confirm(pending.id)
+            message = message["ask"]
         if isinstance(message, list):
             history = [LLMMessage(MessageRole(role), text) for role, text in message[:-1]]
             message = message[-1]

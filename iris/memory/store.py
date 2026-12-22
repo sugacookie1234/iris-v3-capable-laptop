@@ -198,6 +198,16 @@ class MemoryStore:
 
     update = supersede
 
+    def confirm(self, memory_id: str) -> bool:
+        """The owner kept a pending memory (Memories panel)."""
+        with self._connection:
+            cursor = self._connection.execute(
+                "UPDATE memory_items SET confirmation = ?, updated_at = ? WHERE id = ? AND status = ? "
+                "AND confirmation = ?", ("confirmed", utc_now(), memory_id, "active", "pending"))
+            if cursor.rowcount:
+                self._insert_event("confirmed", memory_id, {})
+        return bool(cursor.rowcount)
+
     def forget(self, memory_id: str) -> bool:
         with self._connection:
             cursor = self._connection.execute(

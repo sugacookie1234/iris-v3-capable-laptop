@@ -28,8 +28,11 @@ class MemoryContext:
 
 
 _POLICIES = {
-    MemoryContextMode.NORMAL: ("preference", "goal", "constraint", "decision", "fact"),
-    MemoryContextMode.OPERATIONS: ("project", "commitment", "goal", "constraint", "preference", "decision"),
+    # People and personal details the owner told IRIS ("Priya is my lab partner") are needed for
+    # ordinary requests too, not only companion talk (added 2026-12-22). Sensitive items stay out.
+    MemoryContextMode.NORMAL: ("preference", "goal", "constraint", "decision", "fact", "relationship", "profile"),
+    MemoryContextMode.OPERATIONS: ("project", "commitment", "goal", "constraint", "preference", "decision",
+                                   "relationship", "profile"),
     MemoryContextMode.COMPANION: ("preference", "goal", "relationship", "lesson", "profile", "decision"),
     MemoryContextMode.URGENT: ("commitment", "constraint", "goal", "event"),
     MemoryContextMode.COUNCIL: ("preference", "goal", "project", "commitment", "constraint", "decision", "fact"),
@@ -70,7 +73,10 @@ def build_context(
         max_chars=char_budget,
     )
     if selected_mode in (MemoryContextMode.NORMAL, MemoryContextMode.OPERATIONS, MemoryContextMode.URGENT, MemoryContextMode.COUNCIL):
-        candidates = tuple(item for item in candidates if item.sensitivity == MemorySensitivity.NORMAL)
+        # People and personal details are used here only after the owner kept them in Memories.
+        candidates = tuple(item for item in candidates if item.sensitivity == MemorySensitivity.NORMAL
+                           and (str(item.category) not in ("relationship", "profile")
+                                or item.confirmation == MemoryConfirmation.CONFIRMED))
     else:
         candidates = tuple(
             item for item in candidates

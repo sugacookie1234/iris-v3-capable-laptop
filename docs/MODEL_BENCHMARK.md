@@ -115,3 +115,22 @@ automatic-mode description (`AUTOMATIC_CONTEXT`), since that is what the owner u
 | Round 2 | **45/46** | 1.7 s | explicit "remind me to ..." now calls the task tool in automatic mode |
 
 The remaining miss varies between runs (free-model variance of about one case).
+## Long-term memory (2026-12-22)
+
+IRIS now learns durable facts and preferences from the owner's own words. The background
+organiser (already running after each reply in automatic mode, so replies are not slowed) has a
+`memory_save` operation: the stored text must be the owner's exact words; grades, health, money,
+ID numbers and secrets are never learned; preferences and facts are kept at once, people and
+personal details wait for review. Each one appears in Activity with Undo. The Memories panel now has
+Keep and Forget buttons (Forget still asks). Recall: people and personal details are used in normal
+requests only after the owner keeps them.
+
+Memory group (6 cases: taught in one conversation, asked in a fresh one; the benchmark taps Keep):
+
+| | Score |
+|---|---|
+| Learning off | 2/6 |
+| Learning on | **6/6** |
+
+Full benchmark, 52 cases: **51/52**, median 1.4 s. The miss: the model looked up the calendar before
+adding a task, so the change was correctly held for confirmation (changes run only in the first step).

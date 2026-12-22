@@ -556,6 +556,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path == '/api/experiences/forget':
                 app.forget_experience(value.get('id'), value.get('revision'))
                 self._json(200, {'ok': True})
+            elif path == '/api/memories/keep':
+                self._json(200, app.keep_memory(value.get('id')))
+            elif path == '/api/memories/forget':
+                self._json(200, app.forget_memory(value.get('id')))
             elif path == '/api/approval':
                 if type(value.get('approved')) is not bool:
                     raise ValueError('Choose approve or decline.')

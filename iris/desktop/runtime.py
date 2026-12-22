@@ -286,7 +286,30 @@ class DesktopRuntime:
 
     def memories(self):
         with MemoryStore(self.memory_path) as store:
-            return [{'id': m.id, 'summary': m.summary, 'category': str(m.category)} for m in store.current()]
+            return [{'id': m.id, 'summary': m.summary, 'category': str(m.category),
+                     'pending': str(m.confirmation) == 'pending', 'learned': m.source_type == 'conversation'}
+                    for m in store.current()]
+
+    def keep_memory(self, memory_id):
+        """The owner kept a memory IRIS learned (Memories panel button)."""
+        if not isinstance(memory_id, str) or not memory_id:
+            raise ValueError('Choose a memory.')
+        with MemoryStore(self.memory_path) as store:
+            if not store.confirm(memory_id):
+                raise ValueError('That memory is not waiting for review.')
+        return {'ok': True}
+
+    def forget_memory(self, memory_id):
+        if not isinstance(memory_id, str) or not memory_id:
+            raise ValueError('Choose a memory.')
+        with MemoryStore(self.memory_path) as store:
+            item = next((m for m in store.current() if m.id == memory_id), None)
+            if item is None:
+                raise ValueError('That memory was not found.')
+            if not self.approve('Forget this memory?\n\n' + item.summary):
+                return {'ok': False}
+            store.forget(item.id)
+        return {'ok': True}
 
     def tasks(self):
         with TaskStore(self.tasks_path) as store:
