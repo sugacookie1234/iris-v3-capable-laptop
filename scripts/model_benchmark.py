@@ -50,7 +50,7 @@ CASES = [
     ("tasks", "What's on my plate?", [has("launch checklist"), has("internet"), has("garage")]),
     ("vague note", "Anything I should know about our supplier?", [has("Northwind")]),
     ("vague task", "Do I have anything to do with the car?", [has("garage")]),
-    ("calendar tomorrow", "What's on my calendar tomorrow?", [has("Northwind"), lambda r, c: bool(re.search(r"\b(14:00|2(:00)?\s*p\.?m)", r, re.I))]),
+    ("calendar tomorrow", "What's on my calendar tomorrow?", [has("Northwind"), lambda r, c: bool(re.search(r"\b(14:00|2(:00)?\s*(?:[–-]\s*3(:00)?\s*)?p\.?m)", r, re.I))]),
     ("weekday", "What day of the week is 25 December 2026?", [has("Friday")]),
     ("reasoning", "If I save $40 a week, how many weeks until I have $1,000?", [has("25")]),
     ("add task", "Add a task to call the dentist on Friday", [task_with("dentist")]),

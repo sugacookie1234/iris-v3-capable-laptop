@@ -118,7 +118,7 @@ def build_briefing(*, task_path: str | os.PathLike[str] | None = None,
     if calendar is not None:
         events = list_events(calendar, "today", at=instant)["events"]
 
-    deadlines = []
+    deadlines, undated = [], []
     db_path = configured_path(task_path)
     if db_path.is_file():
         with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
@@ -130,7 +130,11 @@ def build_briefing(*, task_path: str | os.PathLike[str] | None = None,
         from iris.tasks.models import Task
         for row in rows:
             task = Task(**json.loads(row["data"]))
-            if task.status != TaskStatus.OPEN or task.due_at is None:
+            if task.status != TaskStatus.OPEN:
+                continue
+            if task.due_at is None:
+                # "What's on my plate?" answered from the briefing missed every task without a date.
+                undated.append({"id": task.id, "title": task.title, "priority": str(task.priority)})
                 continue
             due = datetime.fromisoformat(task.due_at).astimezone(tz)
             if task.due_at < instant.astimezone(timezone.utc).isoformat() or due < horizon:
@@ -195,7 +199,8 @@ def build_briefing(*, task_path: str | os.PathLike[str] | None = None,
     return {
         "date": local_now.date().isoformat(), "timezone": tz.key,
         "facts": {"calendar_configured": calendar is not None,
-                  "events": events, "permitted_memories": memories, "active_goals": goals},
+                  "events": events, "permitted_memories": memories, "active_goals": goals,
+                  "open_tasks_without_deadline": undated[:15], "open_tasks_without_deadline_count": len(undated)},
         "deadlines": deadlines,
         "goal_risks": goal_risks,
         "suggestions": suggestions,
@@ -224,6 +229,11 @@ def render_briefing(result: dict[str, Any]) -> str:
             lines.append(f"  - {goal['title']} — {goal['progress']}% ({goal['category']}, {goal['priority']})")
     else:
         lines.append("- No active goals.")
+    undated = facts.get("open_tasks_without_deadline") or []
+    if undated:
+        count = facts.get("open_tasks_without_deadline_count", len(undated))
+        lines.append(f"- Open tasks without a deadline ({count}):")
+        lines.extend(f"  - {task['title']}" for task in undated)
     lines.extend(("", "Deadlines"))
     if not deadlines and not result["goal_risks"]:
         lines.append("- No overdue or near-term task or goal deadlines.")

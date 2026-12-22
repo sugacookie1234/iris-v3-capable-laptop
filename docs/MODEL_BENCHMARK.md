@@ -29,6 +29,13 @@ requests are counted in a temporary usage file.
   characters), so IRIS knows the owner's courses, people, routines and preferences. It lives in the
   vault, never in git.
 
+- **Open tasks in the briefing**: "What's on my plate?" answered from the daily briefing missed
+  every task without a deadline; the briefing now lists them (up to 15, with a count).
+
+Round 4 (all fixes): nemotron-3.5-super 11/11 in substance (its one "fail" was a correct
+"2:00–3:00 PM" the check did not yet accept; check fixed), median 10.4 s; nemotron-3.5-lightning
+10/11 (manner) plus one transient HTTP 502, median 3.5 s.
+
 Conclusion: most of the gap was IRIS, not the model. The remaining model difference is manner
 (super is far closer to the requested JARVIS style) against speed (lightning is three times faster).
 Retest the 429 models on another day; free capacity varies.
