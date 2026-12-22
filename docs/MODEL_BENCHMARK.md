@@ -39,3 +39,33 @@ Round 4 (all fixes): nemotron-3.5-super 11/11 in substance (its one "fail" was a
 Conclusion: most of the gap was IRIS, not the model. The remaining model difference is manner
 (super is far closer to the requested JARVIS style) against speed (lightning is three times faster).
 Retest the 429 models on another day; free capacity varies.
+
+## Super as default, tuned for speed (2026-12-22)
+
+Owner's choice: super for its manner, optimised for response time. `scripts/latency_probe.py`
+replays IRIS's real first request for four messages (~3,100 tokens each, 6 tools) with streaming,
+2 rounds each (n=8 per row), and times first words and the full reply:
+
+| Setting | First words (median) | Full reply (median) |
+|---|---|---|
+| lightning (previous default) | 0.39 s | 1.06 s |
+| super, hidden reasoning on (as it was) | 4.47 s | 5.12 s |
+| **super, hidden reasoning off (now)** | **0.59 s** | **1.61 s** |
+| super, reasoning "low" | 4.85 s | 5.16 s |
+| super, off + OpenRouter "sort by latency" | 0.68 s | 1.22 s (within noise; not adopted) |
+
+Hidden reasoning was almost all of super's wait. It is now disabled for super as it already was for
+lightning (`NO_HIDDEN_REASONING` in `iris/brain/providers/openai_compatible.py`). Manner survived:
+"I wouldn't recommend it, sir. Sleep deprivation will likely cost you more time than it saves…".
+
+Round 6, full benchmark on super after all changes: **11/11, median 2.0 s per answer** (round 4,
+with reasoning on: 10/11 in substance, median 10.4 s). Multi-step answers (task list, the injection
+note) still take ~7 s because each tool step is another model call.
+
+Also: "Do I have anything to do with the car?" made super ask back instead of looking. Vague
+questions about outstanding work now have the host read the whole open task list first (like
+calendar questions); "what's on my plate?" stays with the model so it can use the briefing.
+
+Not done: streaming words into the window and voice as they arrive. The provider and desktop
+pipeline are request/response today; with reasoning off the first words already arrive in ~0.6 s,
+so streaming would mainly help the multi-step answers. Council roles still use lightning.

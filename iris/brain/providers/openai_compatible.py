@@ -17,6 +17,9 @@ from iris.brain.llm import (
 )
 
 
+NO_HIDDEN_REASONING = frozenset({"nvidia/nemotron-3.5-lightning:free", "nvidia/nemotron-3.5-super-vl:free"})
+
+
 class OpenAICompatibleError(RuntimeError):
     """Raised when an OpenAI-compatible provider request fails."""
 
@@ -169,10 +172,10 @@ class OpenAICompatibleProvider:
             if request.tools:
                 raise self._error("Web research cannot execute local tools in the same request.")
             payload["plugins"] = [{"id": "web", "engine": "exa", "max_results": 3}]
-        # This default voice model supports disabling hidden reasoning. Keep
-        # other models/providers on their own defaults, including council roles.
-        if (self._base_url == "https://openrouter.ai/api"
-                and request.model == "nvidia/nemotron-3.5-lightning:free"):
+        # These voice models support disabling hidden reasoning, which is most of their wait
+        # (super: first words 4.5 s -> 0.6 s; docs/MODEL_BENCHMARK.md). Keep other models and
+        # providers on their own defaults, including council roles.
+        if self._base_url == "https://openrouter.ai/api" and request.model in NO_HIDDEN_REASONING:
             payload["reasoning"] = {"effort": "none"}
             payload["max_tokens"] = max(1200, request.options.max_tokens)
         if request.tools:

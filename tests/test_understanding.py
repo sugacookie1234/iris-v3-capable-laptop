@@ -47,6 +47,24 @@ class PronounTests(unittest.TestCase):
         self.assertFalse(grounded_title("", said))
 
 
+class OpenWorkTests(unittest.TestCase):
+    setUp, tearDown = agent_loop.AgentLoopTests.setUp, agent_loop.AgentLoopTests.tearDown
+    brain = agent_loop.AgentLoopTests.brain
+
+    def test_vague_work_questions_read_the_task_list_before_the_model_answers(self):
+        from iris.brain.engine import OPEN_WORK_QUESTION
+        for text in ("Do I have anything to do with the car?", "What's on my to-do list?",
+                     "What do I still need to do?", "Have I got anything due?"):
+            self.assertTrue(OPEN_WORK_QUESTION.search(text), text)
+        # "What's on my plate?" stays with the model, which can use the briefing (calendar too).
+        for text in ("What do you think of cars?", "What's on my plate?", "Good morning"):
+            self.assertFalse(OPEN_WORK_QUESTION.search(text), text)
+        brain, provider = self.brain([answer("The garage booking, sir.")])
+        brain.respond("Do I have anything to do with the car?")
+        sent = provider.requests[0].messages
+        self.assertTrue(any(m.role == MessageRole.TOOL for m in sent))   # list already read
+
+
 class DateFactTests(unittest.TestCase):
     def test_weekdays_are_computed_for_explicit_dates(self):
         from iris.brain.engine import date_facts

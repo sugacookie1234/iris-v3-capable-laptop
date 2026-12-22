@@ -62,6 +62,11 @@ MAX_TOOL_STEPS = 5
 MAX_TOOL_CALLS = 8
 
 # Words that ask IRIS to change a task or goal (used to put the change in step 1).
+OPEN_WORK_QUESTION = re.compile(
+    r"\b(?:do|have)\s+i\s+(?:have|got)\s+(?:anything|something|stuff)\s+"
+    r"(?:(?:i\s+)?(?:need\s+)?to\s+do|due|pending|left|outstanding|on my (?:list|to-?do(?:\s+list)?))\b"
+    r"|\bwhat(?:'s|\s+is|\s+do\s+i\s+have)\s+(?:left\s+)?(?:to\s+do|on\s+my\s+(?:list|to-?do(?:\s+list)?))\b"
+    r"|\bwhat\s+(?:do\s+i|should\s+i)\s+(?:still\s+)?(?:need\s+to|have\s+to)\s+do\b", re.I)
 CHANGE_REQUEST = re.compile(r"\b(?:add|create|complete|finish|mark|delete|remove|remind|update)\b", re.I)
 # An order to write an email, not a question about one ("Did my professor reply?").
 DRAFT_REQUEST = re.compile(r"\b(?:draft|write|compose)\b|\b(?:reply|respond|answer)\s+(?:to|back|saying|that)\b", re.I)
@@ -341,6 +346,14 @@ class IRISBrain:
             # A plain schedule question: look up the right day first instead of trusting the model
             # to decide (it answered "When do I wake up on Saturday?" without looking, 2026-12-20).
             direct_read_call = schedule_read_call(text, getattr(self, "_timezone", None) or "America/Toronto")
+        if (direct_read_call is None and open_reads and not CHANGE_REQUEST.search(text)
+                and OPEN_WORK_QUESTION.search(text)
+                and "tasks_list" in {spec.name for spec in self._tool_executor.specifications()
+                                     if set(spec.required_permissions) <= self._tool_permissions}):
+            # "Do I have anything to do with the car?": read the whole open list first; the model
+            # sometimes asked back instead of looking (super, 2026-12-22), and a keyword search for
+            # "car" would miss "Book garage for winter tyres".
+            direct_read_call = ToolCall("tasks_list", {}, RequestOrigin.USER)
         if self._tool_executor is not None:
             tool_specs = tuple(spec for spec in self._tool_executor.specifications()
                                if set(spec.required_permissions) <= self._tool_permissions and (
@@ -401,8 +414,8 @@ class IRISBrain:
                 ),
                 approve=self._tool_approval,
             )
-            call_id = ("iris-direct-calendar-read" if direct_read_call.name == "calendar_list"
-                       else "iris-direct-workspace-read")
+            call_id = {"calendar_list": "iris-direct-calendar-read",
+                       "tasks_list": "iris-direct-tasks-read"}.get(direct_read_call.name, "iris-direct-workspace-read")
             native_call = LLMToolCall(
                 call_id, direct_read_call.name, direct_read_call.arguments,
             )
