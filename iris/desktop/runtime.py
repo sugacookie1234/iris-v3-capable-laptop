@@ -1176,6 +1176,8 @@ class DesktopRuntime:
                 self.history = self.history[-limit:] if limit else []
                 self.last_route = result.route.reasoning.value
                 answer = {'reply': result.text, 'route': self.last_route}
+                if getattr(result, 'sources', ()):
+                    answer['sources'] = list(result.sources)  # shown under the reply, not spoken
                 if execution_check is not None:
                     answer['response_source'] = 'host_execution_evidence'
                     answer['execution_evidence'] = execution_check

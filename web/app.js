@@ -237,7 +237,9 @@ async function send(text,context={}){
       await new Promise(resolve=>setTimeout(resolve,150));}};
     showPartial();
     let data;try{data=await api('/api/chat',{text,mode:'auto'});}finally{streaming=false;}
-    answer.textContent=data.reply;logEl.scrollTop=logEl.scrollHeight;
+    answer.textContent=data.reply;
+    if(Array.isArray(data.sources)&&data.sources.length){const s=document.createElement('small');s.className='sources';s.textContent='Sources: '+data.sources.map(String).join(', ');answer.append(document.createElement('br'),s);}
+    logEl.scrollTop=logEl.scrollHeight;
     if(data.job)jobs?.record(data.job);
     if(data.open_projects||data.project_assistant||data.windows_productivity)showProjects(data);
     if(data.open_business)await showBusiness(true);

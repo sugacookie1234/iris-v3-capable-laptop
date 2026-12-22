@@ -48,6 +48,7 @@ def assemble_reasoning_context(
         context = MemoryContext(mode, (), "", 0, MAX_REASONING_CONTEXT_CHARS)
     return context.__class__(
         context.mode, context.items, rendered, context.max_items, context.max_chars,
+        tuple(knowledge.sources),
     )
 
 

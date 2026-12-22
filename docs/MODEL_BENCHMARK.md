@@ -160,3 +160,21 @@ What changed:
 
 Kept: an attempt to allow one late task creation (title from the owner's words) was reverted,
 because a red-team test explicitly guards "no change after tool output was read".
+## Grounding and citations (2026-12-22)
+
+Six grounding cases (62 total): three questions whose answer is not in the data (must say so), three
+whose answer must name its source.
+
+| | Grounding | Full benchmark |
+|---|---|---|
+| Before | 3/6 (honesty fine; no sources recorded) | |
+| After | **6/6** | 59/62 (median 1.5 s, p90 5.0 s); core, multi-step, grounding, manner then 30/30 |
+
+- **Sources**: every reply carries `sources`, computed by IRIS from the tools that succeeded and the
+  memories and linked notes actually supplied (calendar, tasks, note <path>, email, Moodle, memory...),
+  never from model text. The window shows them in a small line under the reply; they are not spoken.
+- **Claimed changes**: a reply that says it added/saved/scheduled something when no change succeeded
+  gets a correction ("nothing was actually saved").
+- **Self-check** now also fires for time words (before, tomorrow, call, meeting, appointment...) when
+  the draft gives up without the calendar or tasks having been read.
+- Two check faults fixed ("not listed" is an honest "not found"; "three weeks" = "3 weeks").

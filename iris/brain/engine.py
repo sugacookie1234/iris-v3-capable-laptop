@@ -63,7 +63,8 @@ MAX_TOOL_CALLS = 8
 
 # Words that ask IRIS to change a task or goal (used to put the change in step 1).
 # Self-check triggers: a "when / due" question, and a draft that gave up or asked back.
-WHEN_ASK = re.compile(r"\b(?:when(?:'s| is| are| does| do)?|what time|due|deadline)\b", re.I)
+WHEN_ASK = re.compile(r"\b(?:when(?:'s| is| are| does| do)?|what time|due|deadline|before|after|today|tonight|tomorrow|"
+                      r"this week|next week|schedule|calendar|meeting|call|appointment|class|lecture)\b", re.I)
 GAVE_UP = re.compile(r"\?\s*$|\b(?:don't see|do not see|can't find|cannot find|couldn't find|could not find|"
                      r"no due date|without knowing|don't know when|do you (?:have|know) (?:a |the )?(?:date|time)|"
                      r"could you (?:share|tell me)|let me know|can't tell you|cannot tell you|"
@@ -174,6 +175,50 @@ class BrainResult:
     # The first failure, otherwise the last result; tool_results holds every step.
     tool_result: ToolResult | None = None
     tool_results: tuple[ToolResult, ...] = ()
+    # Where the answer came from, computed by IRIS from what actually ran (never from model text).
+    sources: tuple[str, ...] = ()
+
+
+_SOURCE_LABELS = {"calendar_list": "calendar", "daily_briefing": "daily briefing", "obsidian_search": "notes search",
+                  "workspace_read": "workspace file", "workspace_list": "workspace files", "jobs_search": "job listings",
+                  "jobs_list": "job applications", "watch_list": "email watches"}
+_SOURCE_PREFIXES = (("tasks_", "tasks"), ("goals_", "goals"), ("mail_", "email"), ("school_moodle", "Moodle"),
+                    ("school_outlook", "school Outlook"), ("school_", "Student Centre"))
+# A reply that says a record was changed ("I've added the task") although no change succeeded.
+CLAIMED_CHANGE = re.compile(r"\b(?:I(?:'ve| have)?\s+(?:added|created|saved|scheduled|set (?:up )?(?:a |the |your )?reminder|"
+                            r"deleted|removed|completed|marked)|(?:task|reminder|goal)\s+(?:has been |was |is )?"
+                            r"(?:added|created|saved|scheduled|set)|^(?:done|added|saved)\b)", re.I | re.M)
+
+
+def answer_sources(result: BrainResult, memory_context=None) -> tuple[str, ...]:
+    found: list[str] = []
+    for item in result.tool_results or ((result.tool_result,) if result.tool_result else ()):
+        if item is None or item.status != ResultStatus.SUCCESS or getattr(item, "plan", None) is None:
+            continue
+        name = item.plan.spec.name
+        if name == "obsidian_read":
+            path = str(dict(item.plan.arguments or ()).get("path", ""))
+            label = f"note {path}" if path else "note"
+        else:
+            label = _SOURCE_LABELS.get(name) or next((v for k, v in _SOURCE_PREFIXES if name.startswith(k)), None)
+        if label and label not in found:
+            found.append(label)
+    if memory_context is not None:
+        for path in getattr(memory_context, "note_sources", ()) or ():
+            label = f"note {path}"
+            if label not in found:
+                found.append(label)
+        if getattr(memory_context, "items", ()):
+            found.append("memory")
+    return tuple(found[:6])
+
+
+def unsupported_change_claim(result: BrainResult) -> bool:
+    """True when the reply claims a record change that no tool actually made in this request."""
+    changed = any(item is not None and item.status == ResultStatus.SUCCESS and getattr(item, "plan", None) is not None
+                  and (item.plan.spec.side_effects or not item.plan.spec.reversible)
+                  for item in (result.tool_results or ((result.tool_result,) if result.tool_result else ())))
+    return not changed and bool(CLAIMED_CHANGE.search(result.text or ""))
 
 
 class IRISBrain:
@@ -282,6 +327,22 @@ class IRISBrain:
         return parse(response.text, turn)
 
     def respond(
+        self,
+        text: str,
+        history: Sequence[LLMMessage] = (),
+        memory_context: MemoryContext | None = None,
+        working_context: dict | None = None,
+    ) -> BrainResult:
+        """Respond, then attach where the answer came from and catch claimed changes that never ran."""
+        result = self._respond(text, history=history, memory_context=memory_context,
+                               working_context=working_context)
+        if result.council is None and unsupported_change_claim(result):
+            # The model said it added/saved something, but nothing was changed in this request.
+            result = replace(result, text=(result.text.rstrip() + "\n\n(Correction: nothing was actually saved. "
+                                           "Ask me to add it again if you want it kept.)"))
+        return replace(result, sources=answer_sources(result, memory_context))
+
+    def _respond(
         self,
         text: str,
         history: Sequence[LLMMessage] = (),

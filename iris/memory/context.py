@@ -25,6 +25,7 @@ class MemoryContext:
     text: str
     max_items: int
     max_chars: int
+    note_sources: tuple[str, ...] = ()  # vault paths of linked notes included in text
 
 
 _POLICIES = {

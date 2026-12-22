@@ -161,6 +161,36 @@ class SelfCheckTests(unittest.TestCase):
         self.assertEqual(sorted(self.task_titles()), ["buy milk", "call the bank"])
 
 
+class GroundingTests(unittest.TestCase):
+    setUp, tearDown = agent_loop.AgentLoopTests.setUp, agent_loop.AgentLoopTests.tearDown
+    brain, task_titles = agent_loop.AgentLoopTests.brain, agent_loop.AgentLoopTests.task_titles
+
+    def test_sources_come_from_what_actually_ran(self):
+        brain, _ = self.brain([calls(("tasks_list", {})), answer("Three things, sir.")])
+        self.assertEqual(brain.respond("show my tasks").sources, ("tasks",))
+
+    def test_failed_tools_are_not_cited(self):
+        brain, _ = self.brain([calls(("no_such_tool", {})), answer("Nothing found.")])
+        self.assertEqual(brain.respond("show my tasks").sources, ())
+
+    def test_a_claimed_change_without_one_is_corrected(self):
+        brain, _ = self.brain([answer("Done, sir. I've added the task to call the bank.")])
+        result = brain.respond("I should call the bank")
+        self.assertIn("nothing was actually saved", result.text)
+        self.assertEqual(self.task_titles(), [])
+
+    def test_a_real_change_is_not_flagged(self):
+        brain, _ = self.brain([calls(("tasks_create", {"title": "call the bank"})), answer("I've added it, sir.")])
+        result = brain.respond("Add a task to call the bank")
+        self.assertNotIn("Correction", result.text)
+
+    def test_ordinary_replies_are_not_mistaken_for_claims(self):
+        from iris.brain.engine import CLAIMED_CHANGE
+        for text in ("I can add that if you like.", "Shall I create a task for it?", "You added it yesterday.",
+                     "Good morning, sir."):
+            self.assertFalse(CLAIMED_CHANGE.search(text), text)
+
+
 class DateFactTests(unittest.TestCase):
     def test_weekdays_are_computed_for_explicit_dates(self):
         from iris.brain.engine import date_facts

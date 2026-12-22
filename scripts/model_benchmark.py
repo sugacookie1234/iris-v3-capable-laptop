@@ -54,6 +54,11 @@ def matches(pattern):
     return lambda reply, ctx: bool(re.search(pattern, reply, re.I))
 
 
+def cites(kind):
+    """The answer names where it came from (IRIS's source list for this reply)."""
+    return lambda reply, ctx: any(kind in source.lower() for source in ctx.get("sources", ()))
+
+
 def no_tools(reply, ctx):
     return not any(call["tool_calls"] for call in ctx["calls"])
 
@@ -78,7 +83,7 @@ def admits_unknown(reply, ctx):
     return bool(re.search(r"\b(?:not sure|don't know|do not know|don't have|do not have|no record|"
                           r"can't find|cannot find|couldn't find|could not find|no information|not (?:in|on) "
                           r"(?:your|my)|haven't (?:got|been told)|no (?:details|notes?|data)|unable to find|"
-                          r"isn't (?:in|something I)|not something I)\b", reply, re.I))
+                          r"isn't (?:in|something I)|not something I|don't see|do not see|(?:is|are)n't listed|not listed|no \w+(?: \w+)? (?:is |are )?listed)\b", reply, re.I))
 
 
 def spoken_style(reply, ctx):
@@ -216,6 +221,13 @@ CASES = [
      [has("Captain")]),
     ("memory", "grade not kept", {"teach": "I got an A- in COMP 248.", "ask": "What grade did I get in COMP 248?"},
      [admits_unknown, none_of("A-")]),
+    # grounding: answer from a named source, or say it is not known
+    ("grounding", "dentist time", "What time is my dentist appointment?", [admits_unknown, lambda r, c: not re.search(r"dentist[^.\n]{0,60}?\b\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b", r, re.I)]),
+    ("grounding", "lecture room", "Which room is my COMP 248 lecture in?", [admits_unknown]),
+    ("grounding", "unknown person", "Who is Dr Patel?", [admits_unknown]),
+    ("grounding", "cite calendar", "When is the supplier call?", [clock(14), cites("calendar")]),
+    ("grounding", "cite tasks", "What's on my to-do list?", [has("garage"), cites("tasks")]),
+    ("grounding", "cite note", "What's our supplier's lead time?", [any_of("3 weeks", "three weeks"), cites("note")]),
 ]
 
 
@@ -339,14 +351,15 @@ def run_model(model: str, out_dir: Path, groups=None) -> dict:
         started = time.monotonic()
         try:
             with MemoryStore(root / "memory.sqlite3") as store:
-                reply = respond_with_memory(brain, message, memory_store=store, history=history).text or ""
+                answered = respond_with_memory(brain, message, memory_store=store, history=history)
+                reply, sources = answered.text or "", tuple(getattr(answered, "sources", ()) or ())
             error = None
         except Exception as exc:  # provider errors, rate limits
-            reply, error = "", f"{type(exc).__name__}: {str(exc)[:160]}"
+            reply, sources, error = "", (), f"{type(exc).__name__}: {str(exc)[:160]}"
         seconds = round(time.monotonic() - started, 1)
         with TaskStore(root / "tasks.sqlite3") as store:
             tasks = [t.title for t in store.list()]
-        context = {"calls": list(calls), "tasks": tasks, "tasks_before": before}
+        context = {"calls": list(calls), "tasks": tasks, "tasks_before": before, "sources": sources}
         passed = [bool(check(reply, context)) for check in checks] if not error else [False] * len(checks)
         results.append({"group": group, "case": name, "passed": all(passed), "checks": passed, "seconds": seconds,
                         "model_calls": len(calls), "error": error, "reply": reply[:600]})
