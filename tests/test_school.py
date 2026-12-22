@@ -136,6 +136,34 @@ class BrowserTests(unittest.TestCase):
             session.evaluate("document.forms[0].submit()")
 
 
+class RegistrationTests(unittest.TestCase):
+    """School tools exist only when the owner turned them on, and never for MCP clients."""
+
+    def settings(self, folder, **extra):
+        return {"IRIS_MODEL": "unused", "IRIS_PROVIDER_URL": "http://127.0.0.1:9",
+                "IRIS_TASKS_PATH": str(Path(folder) / "t.sqlite3"), "IRIS_GOALS_PATH": str(Path(folder) / "g.sqlite3"),
+                "IRIS_MEMORY_PATH": str(Path(folder) / "m.sqlite3"), **extra}
+
+    def names(self, settings, folder):
+        from iris.terminal import create_brain, load_config
+        brain = create_brain(load_config(settings), memory_path=Path(folder) / "m.sqlite3")
+        return {spec.name for spec in brain._tool_executor.specifications()}
+
+    def test_off_unless_turned_on_and_follows_the_given_settings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertFalse({n for n in self.names(self.settings(folder), folder) if n.startswith("school_")})
+            on = self.names(self.settings(folder, IRIS_SCHOOL_BROWSER="true"), folder)
+            self.assertIn("school_outlook_inbox", on)
+            off = self.names(self.settings(folder, IRIS_SCHOOL_BROWSER="false"), folder)
+            self.assertFalse({n for n in off if n.startswith("school_")})
+
+    def test_never_offered_through_the_mcp_tools_server(self):
+        from iris.mcp_server import IrisTools
+        with tempfile.TemporaryDirectory() as folder:
+            tools = IrisTools(Path(folder), self.settings(folder, IRIS_SCHOOL_BROWSER="true"))
+            self.assertFalse([n for n in tools.specs if n.startswith("school_")])
+
+
 class MoodleCacheTests(unittest.TestCase):
     def test_recent_moodle_reads_feed_the_brief_and_old_ones_do_not(self):
         zone = ZoneInfo("America/New_York")

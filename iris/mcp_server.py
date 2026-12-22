@@ -56,7 +56,9 @@ class IrisTools:
         settings.setdefault("IRIS_PROVIDER_URL", "http://127.0.0.1:9")
         settings.setdefault("IRIS_MODEL", "unused")
         config = load_config(settings)
-        brain = create_brain(replace(config), memory_path=self.data_dir / "memory.sqlite3")
+        # School sites (school mail, grades) are never offered to MCP clients: their reads run without
+        # an owner prompt, and they open the owner's school browser. Only the IRIS app uses them.
+        brain = create_brain(replace(config, school=()), memory_path=self.data_dir / "memory.sqlite3")
         self.executor = brain._tool_executor
         self.permissions = brain._tool_permissions
         self.history = ActionHistory(self.data_dir / "action_history.sqlite3")

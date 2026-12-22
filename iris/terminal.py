@@ -76,6 +76,8 @@ class ChatConfig:
     council_plan: CouncilPlan | None = None
     # Email accounts (iris.mail.MailAccount; secrets are excluded from repr).
     mail_accounts: tuple = ()
+    # Settings for the school browser (Outlook web, Moodle, Student Centre); empty means off.
+    school: tuple = ()
 
 
 DEFAULT_MAX_HISTORY_TURNS = 12
@@ -429,7 +431,15 @@ def load_config(environ: Mapping[str, str] | None = None) -> ChatConfig:
         deep_target=deep_target,
         council_plan=council_plan,
         mail_accounts=_mail_accounts(env),
+        school=_school_settings(env),
     )
+
+
+def _school_settings(env) -> tuple:
+    from iris.school.browser import enabled
+    if not enabled(env):
+        return ()
+    return tuple(sorted((k, str(v)) for k, v in env.items() if k.startswith("IRIS_SCHOOL")))
 
 
 def _mail_accounts(env) -> tuple:
@@ -693,12 +703,9 @@ def create_brain(config: ChatConfig, *, memory_path=None) -> IRISBrain:
     from iris.jobs import JOB_PERMISSIONS, register_jobs
     register_jobs(tool_registry)
     tool_permissions |= JOB_PERMISSIONS
-    from iris.local_config import effective_environment
-    from iris.school.browser import enabled as school_enabled
-    school_settings = dict(effective_environment())
-    if school_enabled(school_settings):  # off until the owner turns it on (python -m iris.school setup)
+    if config.school:  # off until the owner turns it on (python -m iris.school setup)
         from iris.school import SCHOOL_PERMISSIONS, register_school
-        register_school(tool_registry, school_settings)
+        register_school(tool_registry, dict(config.school))
         tool_permissions |= SCHOOL_PERMISSIONS
     register_goals(tool_registry, config.goals_path)
     register_briefing(
