@@ -9,8 +9,9 @@ from iris.terminal import create_brain, load_config
 
 
 def brain(zone="America/Toronto"):
+    # IRIS_CLOCK=fixed: these tests check the IRIS_TIMEZONE path; the laptop-clock path is in test_clock.
     return create_brain(load_config({"IRIS_PROVIDER_URL": "http://127.0.0.1:9", "IRIS_MODEL": "m",
-                                     "IRIS_TIMEZONE": zone}))
+                                     "IRIS_TIMEZONE": zone, "IRIS_CLOCK": "fixed"}))
 
 
 class FixedClock(datetime):
@@ -21,7 +22,7 @@ class FixedClock(datetime):
 
 class ClockContextTests(unittest.TestCase):
     def test_prompt_states_local_time_and_part_of_day(self):
-        with patch("datetime.datetime", FixedClock):
+        with patch("datetime.datetime", FixedClock), patch("iris.clock.datetime", FixedClock):
             text = brain()._clock_context()
         self.assertIn("Saturday 19 December 2026, 20:32 (America/Toronto)", text)
         self.assertIn("it is evening", text)

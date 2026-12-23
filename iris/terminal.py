@@ -80,6 +80,8 @@ class ChatConfig:
     school: tuple = ()
     # Where to look up the weather (city or coordinates) and the vault holding About me.
     weather: tuple = ()
+    # 'system' (the laptop's clock, follows travel) or 'fixed' (IRIS_TIMEZONE) for IRIS's clock.
+    clock_mode: str = "system"
 
 
 DEFAULT_MAX_HISTORY_TURNS = 12
@@ -434,6 +436,7 @@ def load_config(environ: Mapping[str, str] | None = None) -> ChatConfig:
         council_plan=council_plan,
         mail_accounts=_mail_accounts(env),
         school=_school_settings(env),
+        clock_mode="fixed" if str(env.get("IRIS_CLOCK", "")).strip().lower() == "fixed" else "system",
         weather=tuple(sorted((k, str(v)) for k, v in env.items() if k.startswith(("IRIS_WEATHER", "IRIS_LOCATION"))
                                 or k in ("IRIS_OBSIDIAN_VAULT", "IRIS_OBSIDIAN_ROOT"))),
     )

@@ -708,14 +708,14 @@ class IRISBrain:
                 "repeat that; go straight to the answer.")
         return [replace(conversation[0], content=conversation[0].content + note), *conversation[1:]]
 
+    def _now(self):
+        """The owner's current local time: the laptop's clock (follows travel), or IRIS_TIMEZONE if fixed."""
+        from iris.clock import now_local
+        config = getattr(self, "_chat_config", None)
+        return now_local(getattr(self, "_timezone", None), getattr(config, "clock_mode", "system"))
+
     def _time_greeting(self) -> str:
-        from datetime import datetime
-        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-        zone = getattr(self, "_timezone", None)
-        try:
-            hour = (datetime.now(ZoneInfo(zone)) if zone else datetime.now().astimezone()).hour
-        except (ZoneInfoNotFoundError, ValueError, TypeError):
-            hour = datetime.now().hour
+        hour = self._now().hour
         return "Good morning" if 5 <= hour < 12 else "Good afternoon" if hour < 17 else "Good evening"
 
     def _notable_today(self) -> str:
@@ -800,26 +800,15 @@ class IRISBrain:
                 + text[:2500])
 
     def _local_today(self):
-        from datetime import datetime
-        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-        zone = getattr(self, "_timezone", None)
-        try:
-            return (datetime.now(ZoneInfo(zone)) if zone else datetime.now().astimezone()).date()
-        except (ZoneInfoNotFoundError, ValueError, TypeError):
-            return datetime.now().astimezone().date()
+        return self._now().date()
 
     def _clock_context(self) -> str:
         """The real local date and time, read fresh for every message (never guessed)."""
-        from datetime import datetime
-        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-        zone = getattr(self, "_timezone", None)
-        try:
-            now = datetime.now(ZoneInfo(zone)) if zone else datetime.now().astimezone()
-        except (ZoneInfoNotFoundError, ValueError, TypeError):
-            now = datetime.now().astimezone()
+        now = self._now()
         part = "morning" if 5 <= now.hour < 12 else "afternoon" if now.hour < 17 else "evening" if now.hour < 22 else "night"
         return ("\n\n# Current local time\n"
-                f"It is {now:%A} {now.day} {now:%B %Y}, {now:%H:%M} ({zone or now.tzname()}); it is {part}. "
+                f"It is {now:%A} {now.day} {now:%B %Y}, {now:%H:%M} "
+                f"({getattr(now.tzinfo, 'key', None) or now.tzname()}); it is {part}. "
                 "Use this for greetings and any date or time question. You have no other clock: "
                 "never invent a time or claim to have checked one.")
 
