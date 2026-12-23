@@ -71,6 +71,18 @@ class DesktopRuntime:
         self._visual_updated = 0
         self._visual_sequence = 0
         self.memory_path = self.data_dir / 'memory.sqlite3'
+        from iris.memory.journal import Journal, enabled as journal_enabled
+        self.journal = None
+        self.journal_session = secrets.token_hex(8)  # tells this session's exchanges from earlier ones
+        if journal_enabled(self.settings):
+            try:
+                days = int(self.settings.get('IRIS_JOURNAL_DAYS', 30))
+            except (TypeError, ValueError):
+                days = 30
+            try:
+                self.journal = Journal(self.data_dir / 'conversation_journal.sqlite3', days=days)
+            except (OSError, ValueError):
+                self.journal = None
         self.tasks_path = self.data_dir / 'tasks.sqlite3'
         cfg = {**self.settings,
                'IRIS_MEMORY_PATH': str(self.memory_path),
@@ -89,6 +101,7 @@ class DesktopRuntime:
         self.desktop_commands = DesktopCommands(self.config, self.data_dir, ROOT,
             approve=self._tool_approval, history=self.action_history)
         self.brain = brain or create_brain(self.config, memory_path=self.memory_path)
+        self.brain._journal, self.brain._journal_session = self.journal, self.journal_session
         executor = getattr(self.brain, '_tool_executor', None)
         if isinstance(executor, ToolExecutor):
             self.action_history.register(executor.specifications())
@@ -1111,6 +1124,14 @@ class DesktopRuntime:
                     else:
                         store.insert(item)
                     return {'reply': 'I have saved that memory.', 'route': 'LOCAL'}
+                if self.journal is not None and re.fullmatch(
+                        r"(?:please )?(?:forget|delete|clear|erase) (?:all )?(?:our|my) (?:past |previous )?"
+                        r"(?:conversations|chats|chat history|conversation history)[.!]?", text.strip(), re.I):
+                    if not self.approve('Forget every past conversation IRIS has kept?\n\n'
+                                        'Your memories, tasks and notes are not affected.'):
+                        return {'reply': 'I kept our past conversations.', 'route': 'LOCAL'}
+                    count = self.journal.forget_all()
+                    return {'reply': f'Done, sir. I have forgotten {count} past exchanges.', 'route': 'LOCAL'}
                 if text == '/memories':
                     records = store.current()
                     return {'reply': '\n'.join(m.summary for m in records) or 'No memories saved yet.', 'route': 'LOCAL'}
@@ -1181,6 +1202,11 @@ class DesktopRuntime:
                                          LLMMessage(MessageRole.ASSISTANT, result.text)])
                 limit = self.config.max_history_turns * 2
                 self.history = self.history[-limit:] if limit else []
+                if self.journal is not None:  # remembered across sessions (IRIS_JOURNAL=off disables)
+                    try:
+                        self.journal.add(text, result.text, self.journal_session)
+                    except Exception:
+                        pass
                 self.last_route = result.route.reasoning.value
                 answer = {'reply': result.text, 'route': self.last_route}
                 if getattr(result, 'sources', ()):

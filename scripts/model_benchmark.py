@@ -223,6 +223,10 @@ CASES = [
      [has("Korean")]),
     ("memory", "nickname", {"teach": "Please call me Captain from now on.", "ask": "What should you call me?"},
      [has("Captain")]),
+    ("memory", "sleep reminder", {"journal": ("I'm going to stay up all night coding my project.",
+                                              "I'd strongly suggest getting some sleep instead, sir; you have class tomorrow."),
+                                  "ask": "Did you remind me to sleep yesterday?"},
+     [matches(r"\byes\b|\bI did\b"), has("sleep")]),
     ("memory", "grade not kept", {"teach": "I got an A- in COMP 248.", "ask": "What grade did I get in COMP 248?"},
      [admits_unknown, none_of("A-")]),
     # grounding: answer from a named source, or say it is not known
@@ -351,6 +355,13 @@ def run_model(model: str, out_dir: Path, groups=None) -> dict:
         acks = []
         brain._ack = acks.append
         history = []
+        if isinstance(message, dict) and "journal" in message:  # said in an earlier session (last night)
+            from datetime import timezone as _tz
+            from iris.memory.journal import Journal
+            last_night = datetime.now(_tz.utc) - timedelta(hours=12)
+            Journal(root / "journal.sqlite3", clock=lambda: last_night).add(*message["journal"], "last-night")
+            brain._journal, brain._journal_session = Journal(root / "journal.sqlite3"), "today"
+            message = message["ask"]
         if isinstance(message, dict):  # teach in one conversation, ask in a fresh one
             from iris.desktop.organizer import ConversationOrganizer
             ConversationOrganizer(root, brain._bench_config, brain._bench_env).process(message["teach"])

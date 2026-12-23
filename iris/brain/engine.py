@@ -403,6 +403,12 @@ class IRISBrain:
         system_prompt += self._clock_context()
         system_prompt += date_facts(text, self._local_today())
         system_prompt += self._owner_profile()
+        journal = getattr(self, "_journal", None)
+        if journal is not None:  # what was said in earlier sessions ("you reminded me to sleep yesterday")
+            try:
+                system_prompt += journal.recall(text, getattr(self, "_journal_session", ""), self._now().tzinfo)
+            except Exception:
+                pass
         self._acked, self._ack_line = False, None  # one acknowledgement per request
         if GREETING_ONLY.match(text or ""):
             system_prompt += self._notable_today()  # "Good morning, sir. Your lecture is at 10:15..."
