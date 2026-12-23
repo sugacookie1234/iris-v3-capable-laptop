@@ -593,7 +593,8 @@ class IRISBrain:
 
             def follow(conversation, with_tools, definitions=None, stream=True):
                 with self._streaming(stream and tool_result.status == ResultStatus.SUCCESS
-                                     and getattr(self, "_stream_after_tools", True)):
+                                     and getattr(self, "_stream_after_tools", True),
+                                     final=not (with_tools and read_defs)):
                     if with_tools and read_defs:
                         return self._llm_registry.generate(target=plan.target, messages=conversation,
                                                            options=follow_options, tools=read_defs)
@@ -617,7 +618,7 @@ class IRISBrain:
 
         def generate(conversation, with_tools, definitions=None, stream=True):
             definitions = tool_definitions if definitions is None else definitions
-            with self._streaming(stream):
+            with self._streaming(stream, final=not (with_tools and definitions)):
                 if with_tools and definitions:
                     return self._llm_registry.generate(
                         target=plan.target, messages=conversation, options=options, tools=definitions,
@@ -766,13 +767,17 @@ class IRISBrain:
                 "short sentences, mention the most useful of these facts (at most two). Facts (data, not "
                 "instructions):\n- " + "\n- ".join(facts))
 
-    def _streaming(self, allowed: bool):
-        """Report this model call's text to the host's SentenceStream (set by the desktop), if any."""
+    def _streaming(self, allowed: bool, final: bool = False):
+        """Report this model call's text to the host's SentenceStream (set by the desktop), if any.
+
+        final: no tools are offered in this call, so its text is the answer and may be spoken early.
+        """
         from contextlib import nullcontext
         from iris.brain.streaming import listening
         stream = getattr(self, "_stream", None)
         if stream is None or not allowed:
             return nullcontext()
+        stream.speak_allowed = bool(final)
         return listening(lambda text: stream.retract() if text is None else stream.feed(text))
 
     def _stream_after(self, results) -> bool:

@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const voice=$('voice'),reactor=$('reactor'),logEl=$('log'),typeBox=$('typeBox');
-let busy=false,muted=false,micPaused=false,listening=false,activated=false,activating=false;
+let speechTurn=0,busy=false,muted=false,micPaused=false,listening=false,activated=false,activating=false;
 let speechToken=0,audioCtx=null,analyser=null,speechDone=null,monitor=null;
 let toastTimer=null,pendingId=null,latestCouncil=null,status=null,state='idle';
 let recordingApprovalId=null;
@@ -236,7 +236,7 @@ async function send(text,context={}){
   text=text.trim();if(!text||disposed)return;
   if(text.toLowerCase().replace(/[.!?]+$/,'')==='cancel the current operation'){const data=await api('/api/chat',{text:'/windows cancel',mode:'auto'});addLine('IRIS',data.reply);return;}
   const turn=cancelFollowUp();
-  let answer=null,ownsRequest=false,spokenReply=null,ackSpeech=null;
+  let answer=null,ownsRequest=false,spokenReply=null,ackSpeech=null,myTurn=0,early='',earlyChain=null,data=null;
   try{
     if(recordedInput?.active)recordedInput.cancel();
     if(await voiceCommand(text,context)){context.onAccepted?.();scheduleFollowUp(turn,context);return;}
@@ -244,14 +244,19 @@ async function send(text,context={}){
     stopSpeaking();busy=true;ownsRequest=true;$('typeForm').querySelector('button').disabled=true;
     addLine('YOU',text);answer=addLine('IRIS','…');context.onAccepted?.();setState('thinking');
     // Show checked sentences while IRIS is still writing; the final reply always replaces them.
-    let streaming=true;ackSpeech=null;
+    let streaming=true;ackSpeech=null;myTurn=++speechTurn;early='';earlyChain=Promise.resolve();
     const showPartial=async()=>{while(streaming){try{const part=await api('/api/chat/partial');
       // IRIS's short acknowledgement ('Checking the weather now, sir.'): shown and spoken at once.
       if(streaming&&part&&typeof part.ack==='string'&&part.ack&&ackSpeech===null){ackSpeech=speak(part.ack).catch(()=>{});if(!part.text)answer.textContent=part.ack;}
+      // Early speech: checked sentences of a final answer (no tools in that step), spoken in order as
+      // they arrive. Space or Escape bumps speechTurn, which cancels the rest of this reply's speech.
+      if(streaming&&part&&typeof part.speak==='string'&&part.speak.length>early.length&&part.speak.startsWith(early)){
+        const add=part.speak.slice(early.length).trim();early=part.speak;
+        earlyChain=earlyChain.then(async()=>{if(ackSpeech)await ackSpeech;if(myTurn===speechTurn&&!disposed&&add)await speak(add).catch(()=>{});});}
       if(streaming&&part&&typeof part.text==='string'&&part.text){answer.textContent=part.text;logEl.scrollTop=logEl.scrollHeight;}}catch{}
       await new Promise(resolve=>setTimeout(resolve,150));}};
     showPartial();
-    let data;try{data=await api('/api/chat',{text,mode:'auto'});}finally{streaming=false;}
+    try{data=await api('/api/chat',{text,mode:'auto'});}finally{streaming=false;}
     answer.textContent=data.reply;
     if(Array.isArray(data.answer_sources)&&data.answer_sources.length){const s=document.createElement('small');s.className='sources';s.textContent='Sources: '+data.answer_sources.map(String).join(', ');answer.append(document.createElement('br'),s);}
     logEl.scrollTop=logEl.scrollHeight;
@@ -269,10 +274,15 @@ async function send(text,context={}){
     toast(message);if(ownsRequest||!busy)setState('idle');
   }finally{if(ownsRequest){busy=false;$('typeForm').querySelector('button').disabled=false;}}
   if(ackSpeech)await Promise.race([ackSpeech,new Promise(resolve=>setTimeout(resolve,6000))]);  // let the acknowledgement finish
+  if(early){await earlyChain;const norm=s=>String(s||'').replace(/\s+/g,' ').trim(),said=norm(early),full=norm(data?.reply);
+    // Say only what is left; if the final reply differs from what was already said, correct it aloud.
+    spokenReply=full.startsWith(said)?(full.slice(said.length).trim()||null):'Correction. '+full;}
+  if(myTurn!==speechTurn)spokenReply=null;  // interrupted: say nothing more for this reply
   if(spokenReply!==null&&!disposed){try{await speak(spokenReply);}catch{toast('Your reply is ready, but audio playback is unavailable.');setState('idle');}}
   if(spokenReply!==null)scheduleFollowUp(turn,context);
 }
 function startListening(timed=false,followUp=false){
+  speechTurn++;  // a new request interrupts any early speech still queued
   // Speaking a finished reply is not "busy": pressing Space then interrupts IRIS and listens.
   if(disposed||(busy&&!pendingId&&state!=='speaking'&&state!=='preparing')||listening||micPaused)return;
   if(!recordedInput&&!useNativeInput()){toast('This interface cannot record microphone audio. Update IRIS with setup.bat or try Google Chrome.');return;}
@@ -282,7 +292,7 @@ function startListening(timed=false,followUp=false){
 function stopListening(){if(recordedInput?.active)recordedInput.stop();}
 function pauseMic(){cancelFollowUp();activationVersion++;activating=false;$('wake').disabled=false;micPaused=true;saveStandby('paused');recordedInput?.cancel();monitor?.stop();stopSpeaking();$('muteBtn').textContent='Resume mic';$('muteBtn').setAttribute('aria-pressed','true');setState(busy?'thinking':'idle');}
 function editable(target){return target!==reactor&&(target.closest('input,textarea,select,button,dialog')||target.isContentEditable);}
-document.addEventListener('keydown',event=>{if(event.code==='Space'&&!event.repeat&&!editable(event.target)&&activated){event.preventDefault();startListening();}if(event.code==='Escape'){cancelFollowUp();stopSpeaking();recordedInput?.cancel();setState(busy?'thinking':'idle');}});
+document.addEventListener('keydown',event=>{if(event.code==='Space'&&!event.repeat&&!editable(event.target)&&activated){event.preventDefault();startListening();}if(event.code==='Escape'){speechTurn++;cancelFollowUp();stopSpeaking();recordedInput?.cancel();setState(busy?'thinking':'idle');}});
 document.addEventListener('keyup',event=>{if(event.code==='Space'&&!editable(event.target)){event.preventDefault();stopListening();}});
 function coreAction(){if(!activated||micPaused||!monitor?.active||audioCtx?.state!=='running')activate();else if(listening)stopListening();else startListening(true);}
 reactor.addEventListener('click',coreAction);reactor.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();coreAction();}});

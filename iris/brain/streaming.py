@@ -44,6 +44,10 @@ class SentenceStream:
         self._released = ""
         self._stopped = False
         self._lock = threading.Lock()
+        # Early speech: True only while the engine streams a final answer (no tools offered), so
+        # text written before a tool call is never spoken. speakable holds what may be voiced now.
+        self.speak_allowed = False
+        self.speakable = ""
 
     @property
     def released(self) -> str:
@@ -67,11 +71,14 @@ class SentenceStream:
                 self._stopped = True
                 return
             self._released = candidate
+            if self.speak_allowed:
+                self.speakable = candidate
             self._emit(candidate)
 
     def retract(self) -> None:
         """A tool call follows: what was shown was not an answer."""
         with self._lock:
+            self.speakable = ""
             if self._released:
                 self._released = ""
                 self._emit("")

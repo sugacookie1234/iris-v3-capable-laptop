@@ -26,6 +26,23 @@ class SentenceStreamTests(unittest.TestCase):
         stream.feed("Right away. All the tests passed. Anything else? ")
         self.assertEqual(self.shown, ["Right away."])
 
+    def test_speakable_only_on_a_final_answer(self):
+        self.stream.feed("Good evening, sir. More")
+        self.assertEqual(self.stream.speakable, "")
+        self.stream.speak_allowed = True
+        self.stream.feed("Good evening, sir. More to come. ")
+        self.assertEqual(self.stream.speakable, "Good evening, sir. More to come.")
+        self.stream.retract()
+        self.assertEqual(self.stream.speakable, "")
+
+    def test_a_guarded_sentence_is_never_spoken_early(self):
+        stream = SentenceStream(self.shown.append, check=lambda text: "tests passed" in text)
+        stream.speak_allowed = True
+        stream.feed("Right, sir. All tests passed. ")
+        self.assertEqual(stream.speakable, "")
+        stream.feed("Right, sir. All tests passed. Anything else? ")
+        self.assertEqual(stream.speakable, "")
+
     def test_retract_clears_what_was_shown(self):
         self.stream.feed("Let me look that up. ")
         self.stream.retract()
@@ -108,6 +125,24 @@ class EngineStreamTests(unittest.TestCase):
         brain.respond(text)
         return shown, flags
 
+    def test_text_written_while_tools_are_offered_is_never_speakable(self):
+        brain, provider = self.brain([calls(("tasks_list", {})), answer("Two tasks, sir. ")])
+        stream = SentenceStream(lambda _t: None)
+        brain._stream, brain._stream_after_tools = stream, True
+        allowed, original = [], provider.generate
+
+        def generate(request):
+            allowed.append(stream.speak_allowed)
+            response = original(request)
+            tell = listener()
+            if tell is not None:
+                tell(response.text or "Done, I checked. ")
+            return response
+        provider.generate = generate
+        brain.respond("show my tasks")
+        self.assertEqual(allowed, [False, False])
+        self.assertEqual(stream.speakable, "")
+
     def test_text_before_a_tool_call_is_retracted(self):
         shown, flags = self.run_with([calls(("tasks_list", {})), answer("Two tasks, sir. ")],
                                      "show my tasks", scripted_text="Done, I checked. ")
@@ -125,6 +160,18 @@ class EngineStreamTests(unittest.TestCase):
                                      "show my tasks", scripted_text="")
         self.assertEqual(flags[-1], False)
         self.assertNotIn("I added it, sir.", shown)
+
+
+class EarlySpeechSettingTests(unittest.TestCase):
+    def test_off_switch_keeps_speech_for_the_full_answer(self):
+        from types import SimpleNamespace
+        from iris.desktop.runtime import DesktopRuntime
+        stream = SentenceStream(lambda _t: None)
+        stream.speak_allowed = True
+        stream.feed("Good evening, sir. ")
+        for value, expected in (("on", "Good evening, sir."), ("off", "")):
+            host = SimpleNamespace(brain=SimpleNamespace(_stream=stream), settings={"IRIS_EARLY_SPEECH": value})
+            self.assertEqual(DesktopRuntime.partial_reply(host)["speak"], expected)
 
 
 if __name__ == "__main__":

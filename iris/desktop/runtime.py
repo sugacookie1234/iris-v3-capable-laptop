@@ -982,8 +982,15 @@ class DesktopRuntime:
         self._partial_ack = str(text)[:200]
 
     def partial_reply(self):
-        """The checked part of the reply being written now, and IRIS's short acknowledgement."""
-        return {'text': getattr(self, '_partial_reply', ''), 'ack': getattr(self, '_partial_ack', '')}
+        """The checked part of the reply being written now, IRIS's acknowledgement, and what may be spoken.
+
+        'speak' holds checked sentences of a final answer (no tools offered) that the window may voice
+        before the reply is complete; IRIS_EARLY_SPEECH=off keeps it empty.
+        """
+        stream = getattr(self.brain, '_stream', None)
+        early = str(self.settings.get('IRIS_EARLY_SPEECH', 'on')).strip().lower() not in ('off', 'false', '0', 'no')
+        return {'text': getattr(self, '_partial_reply', ''), 'ack': getattr(self, '_partial_ack', ''),
+                'speak': stream.speakable if early and stream is not None else ''}
 
     def chat(self, text, mode='auto'):
         if not isinstance(text, str) or not text.strip() or len(text) > 12000:
