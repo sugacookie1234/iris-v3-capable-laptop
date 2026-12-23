@@ -217,3 +217,16 @@ Interrupting: Escape always stopped IRIS. Space (push to talk) was ignored while
 a finished reply still counted as busy; it now stops the reply and starts listening ("Speaking ·
 Space to interrupt"). The double clap stays off while IRIS speaks (its own voice could trigger it).
 Talking over IRIS needs echo cancellation: part of the wake-word plan.
+
+### Early speech (2026-12-23)
+
+IRIS speaks the first checked sentence of an answer before the rest is written, only when that
+model call offered no tools (text written before a tool call is never spoken) and the claim guard
+passed the sentence. If the final reply differs from what was said, IRIS says "Correction." and the
+full reply. Space or Escape cancels queued speech. `IRIS_EARLY_SPEECH=off` turns it off.
+
+Every desktop chat call offers tools, so plain chat never qualified (8 questions: 2.05 s median both
+ways). One-part calendar/tasks/weather questions are now answered from IRIS's own read without tools
+(multi-part ones, matched by `MULTI_PART` in the engine, keep read-only tools to chain lookups).
+Live, 9 calendar questions, free model: first sentence ready 1.34 s median vs full reply 2.29 s
+(~0.95 s sooner to first sound). Automated only; not yet heard in the running app.

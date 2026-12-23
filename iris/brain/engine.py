@@ -62,6 +62,9 @@ MAX_TOOL_STEPS = 5
 MAX_TOOL_CALLS = 8
 
 # Words that ask IRIS to change a task or goal (used to put the change in step 1).
+# A question with more than one part may need a second lookup after the first direct read.
+MULTI_PART = re.compile(r"\b(?:and|also|then|plus|or|which|first|prioriti[sz]e|should|compare|before|after)\b"
+                        r"|[,;]|\?.*\S.*\?", re.I)
 NAMED_PLACE = re.compile(r"\b(?:in|at|for|near)\s+([A-Z][A-Za-zÀ-ÿ'.-]+(?:\s+[A-Z][A-Za-zÀ-ÿ'.-]+){0,2})")
 NOT_PLACES = {"the", "today", "tomorrow", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday",
               "saturday", "sunday", "january", "february", "march", "april", "may", "june", "july", "august",
@@ -586,8 +589,11 @@ class IRISBrain:
             # IRIS's own calendar or task read, the follow-up may use read-only tools; nothing can
             # change after this read. A workspace document read never chains further tools: a
             # document can carry injected instructions (tests/test_redteam_authority.py).
+            # A one-part question ("What's on tomorrow?") is answered from this read alone, without
+            # tools, so the answer counts as final and its first sentence can be spoken early.
             read_specs = ({spec.name: spec for spec in tool_specs if reads_only(spec)}
-                          if direct_read_call.name in ("calendar_list", "tasks_list", "weather_forecast") else {})
+                          if direct_read_call.name in ("calendar_list", "tasks_list", "weather_forecast")
+                          and MULTI_PART.search(text) else {})
             read_defs = tuple(self._tool_definition(spec) for spec in read_specs.values())
             follow_options = self._options_for(route.reasoning)
 

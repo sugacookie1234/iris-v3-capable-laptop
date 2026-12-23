@@ -92,6 +92,19 @@ class AgentLoopTests(unittest.TestCase):
         self.assertTrue(all(request.tools for request in provider.requests))
         self.assertEqual(result.input_tokens, 30)
 
+    def test_one_part_direct_read_is_answered_without_tools(self):
+        # Final answer with no tools offered: its first checked sentence may be spoken early.
+        brain, provider = self.brain([answer("Nothing about the car, sir.")])
+        result = brain.respond("Do I have anything to do with the car?")
+        self.assertEqual(result.tool_result.status, ResultStatus.SUCCESS)  # the direct tasks read ran
+        self.assertEqual(len(provider.requests), 1)
+        self.assertFalse(provider.requests[0].tools)
+
+    def test_multi_part_direct_read_keeps_read_only_tools(self):
+        brain, provider = self.brain([answer("The car first, sir.")])
+        brain.respond("Do I have anything to do with the car, and which should come first?")
+        self.assertTrue(provider.requests[0].tools)
+
     def test_changes_are_blocked_after_a_tool_result_was_seen(self):
         brain, _ = self.brain([
             calls(("tasks_list", {})),
