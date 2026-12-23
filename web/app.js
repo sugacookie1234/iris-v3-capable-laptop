@@ -223,7 +223,7 @@ async function send(text,context={}){
   text=text.trim();if(!text||disposed)return;
   if(text.toLowerCase().replace(/[.!?]+$/,'')==='cancel the current operation'){const data=await api('/api/chat',{text:'/windows cancel',mode:'auto'});addLine('IRIS',data.reply);return;}
   const turn=cancelFollowUp();
-  let answer=null,ownsRequest=false,spokenReply=null;
+  let answer=null,ownsRequest=false,spokenReply=null,ackSpeech=null;
   try{
     if(recordedInput?.active)recordedInput.cancel();
     if(await voiceCommand(text,context)){context.onAccepted?.();scheduleFollowUp(turn,context);return;}
@@ -231,14 +231,16 @@ async function send(text,context={}){
     stopSpeaking();busy=true;ownsRequest=true;$('typeForm').querySelector('button').disabled=true;
     addLine('YOU',text);answer=addLine('IRIS','…');context.onAccepted?.();setState('thinking');
     // Show checked sentences while IRIS is still writing; the final reply always replaces them.
-    let streaming=true;
+    let streaming=true;ackSpeech=null;
     const showPartial=async()=>{while(streaming){try{const part=await api('/api/chat/partial');
-      if(streaming&&part&&typeof part.text==='string'){answer.textContent=part.text||'…';logEl.scrollTop=logEl.scrollHeight;}}catch{}
+      // IRIS's short acknowledgement ('Checking the weather now, sir.'): shown and spoken at once.
+      if(streaming&&part&&typeof part.ack==='string'&&part.ack&&ackSpeech===null){ackSpeech=speak(part.ack).catch(()=>{});if(!part.text)answer.textContent=part.ack;}
+      if(streaming&&part&&typeof part.text==='string'&&part.text){answer.textContent=part.text;logEl.scrollTop=logEl.scrollHeight;}}catch{}
       await new Promise(resolve=>setTimeout(resolve,150));}};
     showPartial();
     let data;try{data=await api('/api/chat',{text,mode:'auto'});}finally{streaming=false;}
     answer.textContent=data.reply;
-    if(Array.isArray(data.sources)&&data.sources.length){const s=document.createElement('small');s.className='sources';s.textContent='Sources: '+data.sources.map(String).join(', ');answer.append(document.createElement('br'),s);}
+    if(Array.isArray(data.answer_sources)&&data.answer_sources.length){const s=document.createElement('small');s.className='sources';s.textContent='Sources: '+data.answer_sources.map(String).join(', ');answer.append(document.createElement('br'),s);}
     logEl.scrollTop=logEl.scrollHeight;
     if(data.job)jobs?.record(data.job);
     if(data.open_projects||data.project_assistant||data.windows_productivity)showProjects(data);
@@ -253,6 +255,7 @@ async function send(text,context={}){
     if(answer)answer.textContent=message;else addLine('IRIS',message);
     toast(message);if(ownsRequest||!busy)setState('idle');
   }finally{if(ownsRequest){busy=false;$('typeForm').querySelector('button').disabled=false;}}
+  if(ackSpeech)await Promise.race([ackSpeech,new Promise(resolve=>setTimeout(resolve,6000))]);  // let the acknowledgement finish
   if(spokenReply!==null&&!disposed){try{await speak(spokenReply);}catch{toast('Your reply is ready, but audio playback is unavailable.');setState('idle');}}
   if(spokenReply!==null)scheduleFollowUp(turn,context);
 }

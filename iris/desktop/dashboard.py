@@ -27,6 +27,7 @@ WATCHLIST = (
 )
 _ALLOWED_PATHS = {
     ('api.open-meteo.com', '/v1/forecast'),
+    ('geocoding-api.open-meteo.com', '/v1/search'),  # city name -> coordinates (iris.weather)
     *(('query1.finance.yahoo.com', '/v8/finance/chart/' + symbol)
       for symbol, _ in WATCHLIST),
 }

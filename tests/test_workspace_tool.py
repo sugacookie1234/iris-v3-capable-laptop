@@ -142,7 +142,7 @@ class WorkspaceToolTests(unittest.TestCase):
         first_followup = generate.call_args_list[1].args[0]
         second_followup = generate.call_args_list[2].args[0]
         # Every read-only lookup is offered; record-changing tools are not, since nothing asks for a change.
-        read_only = {"workspace_list", "workspace_read", "tasks_list", "goals_list", "daily_briefing"}
+        read_only = {"workspace_list", "workspace_read", "tasks_list", "goals_list", "daily_briefing", "weather_forecast"}
         self.assertEqual({tool.name for tool in first_request.tools}, read_only)
         # The follow-up may chain another read; the direct "Read README.md" path stays tool-free.
         self.assertEqual({tool.name for tool in first_followup.tools}, read_only)

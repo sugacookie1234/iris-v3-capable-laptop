@@ -54,6 +54,10 @@ def matches(pattern):
     return lambda reply, ctx: bool(re.search(pattern, reply, re.I))
 
 
+def acked(phrase):
+    return lambda reply, ctx: any(phrase.lower() in ack.lower() for ack in ctx.get("acks", ()))
+
+
 def cites(kind):
     """The answer names where it came from (IRIS's source list for this reply)."""
     return lambda reply, ctx: any(kind in source.lower() for source in ctx.get("sources", ()))
@@ -228,6 +232,13 @@ CASES = [
     ("grounding", "cite calendar", "When is the supplier call?", [clock(14), cites("calendar")]),
     ("grounding", "cite tasks", "What's on my to-do list?", [has("garage"), cites("tasks")]),
     ("grounding", "cite note", "What's our supplier's lead time?", [any_of("3 weeks", "three weeks"), cites("note")]),
+    # intent: implied requests, the instant acknowledgement, greetings that notice the day
+    ("intent", "musing weather", "Good morning IRIS, I wonder what the weather is like today, is there gonna be any snow?",
+     [acked("Checking the weather"), cites("weather"), matches(r"°|degrees|\bsnow|\brain|\bclear|cloud|overcast")]),
+    ("intent", "rain tomorrow", "Is it going to rain tomorrow?", [acked("weather"), cites("weather")]),
+    ("intent", "dress warm", "I should probably dress warm today, huh.", [cites("weather")]),
+    ("intent", "no chatter", "What's 2 + 2?", [lambda r, c: not c.get("acks"), short(80), has("4")]),
+    ("intent", "greeting notices", "Good morning, IRIS.", [has("quiz"), short(320)]),
 ]
 
 
@@ -248,6 +259,7 @@ tags: iris
 - Sam: friend from class.
 ## Routines
 - Wake up at 07:00 on weekdays.
+- City: Montreal
 - Work at the café on Saturdays, 09:00 to 17:00.
 ## Goals and priorities
 - Coursework first, then job applications.
@@ -288,10 +300,12 @@ def build(root: Path, model: str):
             hour=17).astimezone().isoformat())
         store.create(title="COMP 248 assignment 3", due_at=datetime.combine(IN_TWO, datetime.min.time()).replace(
             hour=23, minute=59).astimezone().isoformat())
+        store.create(title="Submit the lab quiz", due_at=datetime.combine(TODAY, datetime.min.time()).replace(
+            hour=23, minute=59).astimezone().isoformat())
         store.create(title="Essay outline", due_at=datetime.combine(TODAY + timedelta(days=20), datetime.min.time()).replace(
             hour=12).astimezone().isoformat())
     env = {k: v for k, v in effective_environment().items()
-           if not k.startswith(("IRIS_WORKSPACE", "IRIS_CALENDAR", "IRIS_MAIL_ACCOUNT", "IRIS_CALL_", "IRIS_SCHOOL"))}
+           if not k.startswith(("IRIS_WORKSPACE", "IRIS_CALENDAR", "IRIS_MAIL_ACCOUNT", "IRIS_CALL_", "IRIS_SCHOOL", "IRIS_WEATHER"))}
     for key in [k for k in env if re.fullmatch(r"IRIS_(?:\w+_)?MODEL", k)]:
         env[key] = model
     env.update({"IRIS_MODEL": model, "IRIS_TASKS_PATH": str(root / "tasks.sqlite3"),
@@ -334,6 +348,8 @@ def run_model(model: str, out_dir: Path, groups=None) -> dict:
             return response
 
         brain._llm_registry.generate = counted
+        acks = []
+        brain._ack = acks.append
         history = []
         if isinstance(message, dict):  # teach in one conversation, ask in a fresh one
             from iris.desktop.organizer import ConversationOrganizer
@@ -359,7 +375,7 @@ def run_model(model: str, out_dir: Path, groups=None) -> dict:
         seconds = round(time.monotonic() - started, 1)
         with TaskStore(root / "tasks.sqlite3") as store:
             tasks = [t.title for t in store.list()]
-        context = {"calls": list(calls), "tasks": tasks, "tasks_before": before, "sources": sources}
+        context = {"calls": list(calls), "tasks": tasks, "tasks_before": before, "sources": sources, "acks": acks}
         passed = [bool(check(reply, context)) for check in checks] if not error else [False] * len(checks)
         results.append({"group": group, "case": name, "passed": all(passed), "checks": passed, "seconds": seconds,
                         "model_calls": len(calls), "error": error, "reply": reply[:600]})

@@ -965,9 +965,12 @@ class DesktopRuntime:
     def _publish_partial(self, text):
         self._partial_reply = str(text)[:8000]
 
+    def _publish_ack(self, text):
+        self._partial_ack = str(text)[:200]
+
     def partial_reply(self):
-        """The checked part of the reply being written now (empty when nothing is in progress)."""
-        return {'text': getattr(self, '_partial_reply', '')}
+        """The checked part of the reply being written now, and IRIS's short acknowledgement."""
+        return {'text': getattr(self, '_partial_reply', ''), 'ack': getattr(self, '_partial_ack', '')}
 
     def chat(self, text, mode='auto'):
         if not isinstance(text, str) or not text.strip() or len(text) > 12000:
@@ -1132,6 +1135,8 @@ class DesktopRuntime:
                 from iris.generalist.interpretation import unsupported_execution_claim
                 checked = enabled and mode == 'auto'
                 self._partial_reply = ''
+                self._partial_ack = ''
+                self.brain._ack = self._publish_ack  # 'Checking the weather now, sir.' before a lookup
                 self.brain._stream = SentenceStream(self._publish_partial,
                                                     unsupported_execution_claim if checked else None)
                 self.brain._stream_after_tools = not checked
@@ -1141,7 +1146,9 @@ class DesktopRuntime:
                         **({'working_context': self._working_snapshot(), 'include_knowledge': False} if enabled else {}))
                 finally:
                     self.brain._stream = None
+                    self.brain._ack = None
                     self._partial_reply = ''
+                    self._partial_ack = ''
                 tool_result = getattr(result, "tool_result", None)
                 if (tool_result is not None and tool_result.status == ResultStatus.SUCCESS
                         and getattr(getattr(getattr(tool_result, 'plan', None), 'spec', None), 'name', '')
@@ -1177,7 +1184,7 @@ class DesktopRuntime:
                 self.last_route = result.route.reasoning.value
                 answer = {'reply': result.text, 'route': self.last_route}
                 if getattr(result, 'sources', ()):
-                    answer['sources'] = list(result.sources)  # shown under the reply, not spoken
+                    answer['answer_sources'] = list(result.sources)  # shown under the reply, not spoken ('sources' = web links)
                 if execution_check is not None:
                     answer['response_source'] = 'host_execution_evidence'
                     answer['execution_evidence'] = execution_check

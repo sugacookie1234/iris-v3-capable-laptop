@@ -56,7 +56,7 @@ class ProviderTimingTests(unittest.TestCase):
             self.assertFalse(payload["stream"])
             # Read-only lookups are offered on every message; nothing that changes records.
             offered = {tool["function"]["name"] for tool in payload["tools"]}
-            self.assertEqual(offered, {"tasks_list", "goals_list", "daily_briefing"})
+            self.assertEqual(offered, {"tasks_list", "goals_list", "daily_briefing", "weather_forecast"})
         finally:
             connection.close()
             server.shutdown()

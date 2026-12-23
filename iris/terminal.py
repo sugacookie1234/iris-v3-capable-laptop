@@ -78,6 +78,8 @@ class ChatConfig:
     mail_accounts: tuple = ()
     # Settings for the school browser (Outlook web, Moodle, Student Centre); empty means off.
     school: tuple = ()
+    # Where to look up the weather (city or coordinates) and the vault holding About me.
+    weather: tuple = ()
 
 
 DEFAULT_MAX_HISTORY_TURNS = 12
@@ -432,6 +434,8 @@ def load_config(environ: Mapping[str, str] | None = None) -> ChatConfig:
         council_plan=council_plan,
         mail_accounts=_mail_accounts(env),
         school=_school_settings(env),
+        weather=tuple(sorted((k, str(v)) for k, v in env.items() if k.startswith("IRIS_WEATHER")
+                                or k in ("IRIS_OBSIDIAN_VAULT", "IRIS_OBSIDIAN_ROOT"))),
     )
 
 
@@ -703,6 +707,9 @@ def create_brain(config: ChatConfig, *, memory_path=None) -> IRISBrain:
     from iris.jobs import JOB_PERMISSIONS, register_jobs
     register_jobs(tool_registry)
     tool_permissions |= JOB_PERMISSIONS
+    from iris.weather import WEATHER_PERMISSIONS, register_weather
+    register_weather(tool_registry, dict(config.weather))  # read-only; says so if no city is known
+    tool_permissions |= WEATHER_PERMISSIONS
     if config.school:  # off until the owner turns it on (python -m iris.school setup)
         from iris.school import SCHOOL_PERMISSIONS, register_school
         register_school(tool_registry, dict(config.school))

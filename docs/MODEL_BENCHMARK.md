@@ -178,3 +178,20 @@ whose answer must name its source.
 - **Self-check** now also fires for time words (before, tomorrow, call, meeting, appointment...) when
   the draft gives up without the calendar or tasks having been read.
 - Two check faults fixed ("not listed" is an honest "not found"; "three weeks" = "3 weeks").
+## Implied requests, instant acknowledgement, weather, greetings (2026-12-23)
+
+- **Weather tool** (`iris/weather.py`): Open-Meteo, free and keyless, reusing the dashboard's guarded
+  fetch (HTTPS to fixed addresses, no redirects, size cap), cached 15 minutes. Location from
+  IRIS_WEATHER_LATITUDE/LONGITUDE, IRIS_WEATHER_CITY or a "City: ..." line in About me; only the
+  coordinates (and the city name once, for geocoding) leave the laptop. Facts (now, feels-like,
+  high/low, rain/snow windows and amounts) are computed by IRIS.
+- **Implied requests**: musings ("I wonder what the weather is like", "is it gonna snow?", "I should
+  dress warm") make IRIS look the weather up itself, read-only; the calendar may follow.
+- **Instant acknowledgement**: before a lookup, IRIS says a fixed JARVIS-style line ("Good morning,
+  sir. Checking the weather now."), shown and spoken at once; the answer follows without greeting
+  again.
+- **Greeting awareness**: "Good morning" gets at most two notable facts (next event today, due today,
+  weather that affects plans), gathered by IRIS.
+- Fixed: the grounding sources field clashed with web-research links (renamed `answer_sources`).
+
+Intent group (5 new cases, 67 total): **5/5**, median 2.3 s; plain questions get no acknowledgement.
