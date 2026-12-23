@@ -57,6 +57,18 @@ class ReminderService:
             self.event_lead = max(0, min(120, int(self.settings.get('IRIS_EVENT_LEAD_MINUTES', 10)))) * 60
         except (TypeError, ValueError):
             self.event_lead = 600
+        # Proactive nudges (event heads-ups, the brief, weather): one switch, quiet hours, a daily cap.
+        self.nudges_on = str(self.settings.get('IRIS_NUDGES', 'on')).strip().lower() not in ('off', 'false', '0', 'no')
+        try:
+            start, end = str(self.settings.get('IRIS_QUIET_HOURS', '22:00-07:00')).split('-')
+            self.quiet = (daytime(*map(int, start.split(':'))), daytime(*map(int, end.split(':'))))
+        except (TypeError, ValueError):
+            self.quiet = None
+        try:
+            self.daily_cap = max(0, int(self.settings.get('IRIS_NUDGES_PER_DAY', 12)))
+        except (TypeError, ValueError):
+            self.daily_cap = 12
+        self._weather = None  # (fetched at, forecast) refreshed by the worker, never in tick()
         brief = str(self.settings.get('IRIS_BRIEF_TIME', '07:30')).strip().lower()
         try:
             hour, minute = (int(part) for part in brief.split(':'))
@@ -176,7 +188,7 @@ class ReminderService:
         return cached[(period, days)]
 
     def _calendar_entities(self):
-        if self.calendar is None:
+        if self.calendar is None or not self.nudges_on:
             return {}
         from iris import agenda
         now = datetime.fromtimestamp(self._now(), timezone.utc)
@@ -208,7 +220,63 @@ class ReminderService:
                     'title': agenda.brief_text(today, deadlines, upcoming, self.zone, now,
                                                self._focus_by_day.get(local.date().isoformat())),
                     'facts': agenda.brief_facts(today, deadlines, upcoming)}
+        entities.update(self._weather_entities(now))
         return entities
+
+    def _weather_entities(self, now):
+        """Rain or snow around a timed event today: one heads-up an hour before the earlier of the two."""
+        import re
+        from iris import agenda
+        if not self._weather or self._weather[1].get('status') != 'ok':
+            return {}
+        forecast = self._weather[1]
+        local = now.astimezone(self.zone)
+        if forecast.get('date') != local.date().isoformat():
+            return {}
+        windows = []
+        for text in forecast.get('precipitation_windows', []):
+            match = re.match(r'(\d{2}):00-(\d{2}):00 (.+?) \(up to (\d+)%\)', text)
+            if match:
+                start = datetime.combine(local.date(), daytime(int(match[1])), self.zone)
+                end_hour = int(match[2])
+                end = (datetime.combine(local.date(), daytime(end_hour), self.zone) if end_hour > int(match[1])
+                       else start + timedelta(hours=24 - int(match[1])))
+                windows.append((start, end, match[3], match[4]))
+        found = {}
+        for event in agenda.unique(agenda.timed(self._events('today'))):
+            begin = datetime.fromisoformat(event['start']).astimezone(self.zone)
+            finish = datetime.fromisoformat(event['end']).astimezone(self.zone)
+            for start, end, kind, chance in windows:
+                if start - timedelta(hours=1) <= finish and begin <= end + timedelta(hours=1):
+                    due = min(begin, start) - timedelta(hours=1)
+                    identifier = self._identifier('weather', event['uid'], start.isoformat())
+                    umbrella = 'Take an umbrella' if 'snow' not in kind else 'Dress for the snow'
+                    found[identifier] = {
+                        'id': identifier, 'kind': 'weather', 'entity_id': event['uid'],
+                        'due_at': due.astimezone(timezone.utc).isoformat(), 'due': due.timestamp(),
+                        'title': (f"Heads-up, sir: {kind} from {start:%H:%M} (up to {chance}%), and you have "
+                                  f"{event['title']} at {begin:%H:%M}. {umbrella}.")}
+                    break
+        return found
+
+    def _refresh_weather(self):
+        """Today's forecast for weather nudges (network: only here, in the worker, every 30 minutes)."""
+        if not self.nudges_on or self.calendar is None:
+            return
+        if self._weather and self._now() - self._weather[0] < 1800:
+            return
+        try:
+            from iris.weather import forecast
+            self._weather = (self._now(), forecast(self.settings, 'today'))
+        except Exception:
+            self._weather = (self._now(), {'status': 'unavailable'})
+
+    def _quiet_now(self, now):
+        if self.quiet is None:
+            return False
+        start, end = self.quiet
+        clock = datetime.fromtimestamp(now, timezone.utc).astimezone(self.zone).time()
+        return (start <= clock or clock < end) if start > end else (start <= clock < end)
 
     def _deadlines(self):
         from iris.briefing import build_briefing
@@ -277,6 +345,16 @@ class ReminderService:
             activated_at = float(activation[0]) if activation else now
             # Upcoming deadlines come first; catch-up is bounded to the previous day.
             eligible = [item for item in entities.values() if self._eligible(item, now)]
+            proactive = ('event', 'brief', 'weather')
+            if any(item['kind'] in proactive for item in eligible):
+                midnight = datetime.combine(datetime.fromtimestamp(now, timezone.utc).astimezone(self.zone).date(),
+                                            daytime(0), self.zone).timestamp()
+                today = connection.execute(
+                    "SELECT COUNT(*) FROM reminders WHERE created >= ? AND kind IN ('event','brief','weather')",
+                    (midnight,)).fetchone()[0]
+                if self._quiet_now(now) or today >= self.daily_cap:
+                    # Quiet hours or the daily cap: proactive nudges wait; the owner's own reminders do not.
+                    eligible = [item for item in eligible if item['kind'] not in proactive]
             eligible.sort(key=lambda item: (item['due'] < now, abs(item['due'] - now), item['id']))
             for item in eligible:
                 if available <= 0:
@@ -297,6 +375,8 @@ class ReminderService:
             return item['due'] - self.event_lead <= now <= item['due']
         if item['kind'] == 'brief':
             return item['due'] <= now <= item['due'] + 12 * 3600
+        if item['kind'] == 'weather':  # from an hour before until the rain or event begins
+            return item['due'] <= now <= item['due'] + 3600
         lead = LEAD_SECONDS if item['kind'] == 'task' else 0
         return item['due'] - lead <= now <= item['due'] + CATCH_UP_SECONDS
 
@@ -305,7 +385,7 @@ class ReminderService:
         title = (entity or row)['title']
         due = datetime.fromtimestamp(row['due'], timezone.utc).astimezone(self.zone)
         stamp = due.strftime('%a %b %d, %I:%M %p %Z')
-        if row['kind'] in ('event', 'brief'):
+        if row['kind'] in ('event', 'brief', 'weather'):
             message = title  # composed by iris.agenda from calendar and task facts
         elif row['kind'] == 'goal':
             message = f'Goal target today: {title}. Check-in: {stamp} ({self.zone.key}).'
@@ -373,7 +453,7 @@ class ReminderService:
                                              "AND alert_attempted = 0 AND state = 'pending'", (event['id'],)).rowcount
             if claimed:
                 try:
-                    self.notifier({'brief': 'IRIS daily brief', 'event': 'IRIS heads-up'}.get(
+                    self.notifier({'brief': 'IRIS daily brief', 'event': 'IRIS heads-up', 'weather': 'IRIS weather heads-up'}.get(
                         event['kind'], 'IRIS reminder'), event['message'])
                 except Exception:
                     # The HUD still has the durable event when the OS notification is unavailable.
@@ -463,6 +543,7 @@ class ReminderService:
                     entities = self._read_entities()
                     if entities:
                         self._prepare_focus(entities)  # network (model) only here, never in tick()
+                self._refresh_weather()  # network (Open-Meteo) only here, never in tick()
                 self.tick()
                 self._deliver_desktop_alerts()
                 if not self._stop.is_set():

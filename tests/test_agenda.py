@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 from iris import agenda
@@ -136,6 +137,55 @@ class ReminderCalendarTests(unittest.TestCase):
         self.assertNotIn("line one", brief["message"])
         self.assertTrue(brief["message"].endswith(  # IRIS's own fallback suggestion
             "Suggested focus: sort out the clash between Physics lab and Shift at work."))
+
+    def rain(self, service, window="15:00-18:00 light rain (up to 80%)"):
+        service._weather = (self.now.timestamp(), {"status": "ok", "date": "2026-12-22", "precipitation_windows": [window]})
+
+    def kinds(self, service):
+        return [r["kind"] for r in service.tick()]
+
+    def test_rain_before_going_out(self):
+        service = self.service(IRIS_BRIEF_TIME="off", IRIS_EVENT_LEAD_MINUTES="0")
+        self.now = at(12, 30)
+        self.rain(service)
+        self.assertEqual(self.kinds(service), [])                      # too early
+        self.now = at(13, 5)
+        self.rain(service)
+        nudges = [r for r in service.tick() if r["kind"] == "weather"]
+        self.assertEqual(len(nudges), 1)                                # one nudge, not one per event
+        self.assertIn("light rain from 15:00", nudges[0]["message"])
+        self.assertIn("Take an umbrella", nudges[0]["message"])
+        self.assertEqual(nudges[0]["sms_state"], "disabled")
+
+    def test_no_rain_no_nudge(self):
+        service = self.service(IRIS_BRIEF_TIME="off", IRIS_EVENT_LEAD_MINUTES="0")
+        self.now = at(13, 5)
+        service._weather = (self.now.timestamp(), {"status": "ok", "date": "2026-12-22", "precipitation_windows": []})
+        self.assertEqual(self.kinds(service), [])
+
+    def test_quiet_hours_hold_proactive_nudges_but_not_own_reminders(self):
+        service = self.service(IRIS_BRIEF_TIME="off", IRIS_QUIET_HOURS="13:00-15:00")
+        self.now = at(13, 52)
+        self.assertNotIn("event", self.kinds(service))
+        loud = self.service(IRIS_BRIEF_TIME="off", IRIS_QUIET_HOURS="22:00-07:00")
+        self.assertIn("event", self.kinds(loud))
+
+    def test_daily_cap(self):
+        service = self.service(IRIS_BRIEF_TIME="off", IRIS_NUDGES_PER_DAY="0")
+        self.now = at(13, 52)
+        self.assertNotIn("event", self.kinds(service))
+
+    def test_one_switch_turns_proactive_nudges_off(self):
+        service = self.service(IRIS_NUDGES="off", IRIS_BRIEF_TIME="07:30")
+        self.now = at(13, 52)
+        self.rain(service)
+        self.assertEqual(self.kinds(service), [])
+
+    def test_weather_is_never_fetched_inside_tick(self):
+        service = self.service(IRIS_BRIEF_TIME="off")
+        self.now = at(13, 5)
+        with mock.patch("iris.weather.forecast", side_effect=AssertionError("network in tick")):
+            service.tick()
 
     def test_without_a_calendar_nothing_changes(self):
         service = ReminderService(Path(self.tmp.name) / "plain", {"IRIS_TIMEZONE": "America/New_York"},
