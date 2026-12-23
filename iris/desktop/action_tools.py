@@ -69,6 +69,38 @@ def _open_installed_app(app_name, app_id):
             'detail': f'Opening {name}.'}
 
 
+def _prepare_document(arguments):
+    from pathlib import Path
+    from iris.desktop.open_targets import DOCUMENT_TYPES
+    path = Path(arguments['path'])
+    if not path.is_absolute() or path.suffix.casefold() not in DOCUMENT_TYPES or not path.is_file():
+        raise ValueError('IRIS only opens documents, pictures, audio and video it found by name.')
+    return arguments, f'Open {path.name} in its normal app ({path.parent}).'
+
+
+def _open_document(path):
+    from pathlib import Path
+    from iris.desktop.open_targets import open_document
+    open_document(Path(path))
+    return {'action': 'open_document', 'name': Path(path).name, 'state': 'requested', 'verified': False,
+            'detail': f'Opening {Path(path).name}.'}
+
+
+def _prepare_site(arguments):
+    from iris.desktop.open_targets import site_url
+    if site_url(arguments['url']) != arguments['url']:
+        raise ValueError('IRIS only opens plain web addresses.')
+    return arguments, (f"Open {arguments['url']} in your browser. Yes also adds {arguments['site_name']} to your site "
+                       'list (sites.json), so next time it opens without asking.')
+
+
+def _open_site(site_name, url):
+    from iris.desktop.open_targets import open_site
+    open_site(url)
+    return {'action': 'open_site', 'name': site_name, 'state': 'requested', 'verified': False,
+            'detail': f'Opening {site_name}.'}
+
+
 def _open_app(app, *, controls_factory):
     return controls_factory().open_app(app)
 
@@ -153,6 +185,17 @@ class DesktopActionTools:
             (ToolArgument('app_name', 'App name from the Start list', ArgumentType.STRING),
              ToolArgument('app_id', 'Windows AppID from the Start list', ArgumentType.STRING)), local_only=False,
         ), _open_installed_app, prepare=_prepare_installed_app)
+        registry.register(ToolSpec(
+            'desktop_open_document', 'Open one document, picture or recording in its normal app', AuthorityLevel.YELLOW,
+            True, launch_effects, ('desktop.launch',), 12,
+            (ToolArgument('path', 'Full path of a document IRIS found by name', ArgumentType.STRING),), local_only=False,
+        ), _open_document, prepare=_prepare_document)
+        registry.register(ToolSpec(
+            'desktop_open_site', 'Open one website in the default browser', AuthorityLevel.YELLOW, True,
+            launch_effects, ('desktop.launch',), 12,
+            (ToolArgument('site_name', 'Site name', ArgumentType.STRING),
+             ToolArgument('url', 'https or http address', ArgumentType.STRING)), local_only=False,
+        ), _open_site, prepare=_prepare_site)
         self._executor = executor_factory(registry)
         if history is not None:
             history.register(self.specifications())
@@ -169,7 +212,8 @@ class DesktopActionTools:
         context = AuthorityContext(explicitly_requested=origin == RequestOrigin.USER,
                                    permissions=frozenset({'desktop.launch', 'desktop.audio'}))
         approve = self._approve
-        if standing and name == 'desktop_open_installed_app' and origin == RequestOrigin.USER:
+        if standing and name in ('desktop_open_installed_app', 'desktop_open_document', 'desktop_open_site') \
+                and origin == RequestOrigin.USER:
             # An app on the owner's own list (apps.json) was approved by the owner before; that entry
             # is a standing approval for opening it, as for the organiser's local writes.
             approve = lambda plan: Approval(plan.id, True)  # noqa: E731

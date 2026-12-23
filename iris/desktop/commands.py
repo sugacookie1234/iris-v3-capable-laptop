@@ -183,6 +183,11 @@ class DesktopCommands:
                 opened = self._installed_app(launch[1])
                 if opened is not None:
                     return opened
+            target = re.fullmatch(r'(?:open|launch|go to|bring up|pull up) (?:the |my )?(.+)', command)
+            if target:  # then a website ("open youtube.com", "go to Moodle") or a document ("open my essay")
+                opened = self._open_target(target[1])
+                if opened is not None:
+                    return opened
         except ActionFailure as error:
             return self.answer(str(error))
         except (OSError, ValueError, RuntimeError):
@@ -224,6 +229,33 @@ class DesktopCommands:
             owner.add(app)  # only reached after the owner said yes
         return self.answer(f"Opening {app['name']}, sir." + ('' if standing else
                            ' It is on your app list now, so next time it opens straight away.'), actions=[result])
+
+    def _open_target(self, spoken):
+        """A website (known, or a plain address: asks the first time) or a document found by name."""
+        from urllib.parse import urlsplit
+        from iris.desktop.open_targets import OwnerSites, find_documents, folders, site_url
+        from iris.local_config import effective_environment
+        sites = OwnerSites(self.data_dir)
+        url = site_url(spoken)
+        site = None if url else sites.match(spoken)
+        if url or site:
+            name, url = (site['name'], site['url']) if site else (urlsplit(url).hostname, url)
+            standing = sites.known(url)
+            result = self._run('desktop_open_site', standing=standing, site_name=name, url=url)
+            if not standing:
+                sites.add(name, url)  # only reached after the owner said yes
+            return self.answer(f'Opening {name}, sir.', actions=[result])
+        try:
+            documents = find_documents(spoken, folders(dict(effective_environment()), self.vault))
+        except OSError:
+            return None
+        if not documents:
+            return None
+        if len(documents) > 1:
+            names = '; '.join(f'{d.name} ({d.parent.name})' for d in documents[:4])
+            return self.answer(f'Which one, sir: {names}?')
+        result = self._run('desktop_open_document', standing=True, path=str(documents[0]))
+        return self.answer(f'Opening {documents[0].name}, sir.', actions=[result])
 
     def _my_apps(self):
         from iris.desktop.app_catalog import OwnerApps
