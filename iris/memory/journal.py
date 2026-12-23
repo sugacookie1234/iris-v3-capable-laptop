@@ -27,20 +27,67 @@ def enabled(settings) -> bool:
     return str((settings or {}).get("IRIS_JOURNAL", "on")).strip().lower() not in ("off", "false", "0", "no")
 
 
+def _key(path: Path, protect=None, unprotect=None) -> bytes:
+    """The journal's Fernet key, stored encrypted with Windows DPAPI (bound to this Windows account)."""
+    from cryptography.fernet import Fernet
+    if protect is None or unprotect is None:
+        from iris.desktop.secrets import protect as _protect, unprotect as _unprotect
+        protect, unprotect = protect or _protect, unprotect or _unprotect
+    if path.is_file():
+        return unprotect(path.read_bytes())
+    key = Fernet.generate_key()
+    path.write_bytes(protect(key))
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return key
+
+
 class Journal:
-    def __init__(self, path, *, days: int = 30, clock=lambda: datetime.now(timezone.utc)):
+    """Rows hold only ciphertext: each message is encrypted (Fernet) with a DPAPI-protected key."""
+
+    def __init__(self, path, *, days: int = 30, clock=lambda: datetime.now(timezone.utc), protect=None, unprotect=None):
+        from cryptography.fernet import Fernet
         self.path = Path(path)
         self.days = max(1, min(365, int(days)))
         self.clock = clock
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path)) as db, db:
+        self._fernet = Fernet(_key(self.path.with_suffix(".key"), protect, unprotect))
+        with closing(self._db()) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS exchanges (at TEXT NOT NULL, session TEXT NOT NULL, "
                        "owner TEXT NOT NULL, iris TEXT NOT NULL)")
             db.execute("CREATE INDEX IF NOT EXISTS exchanges_at ON exchanges(at)")
+            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                # Encrypt anything written by the first, unencrypted version (2026-12-23).
+                for rowid, owner, iris in db.execute("SELECT rowid, owner, iris FROM exchanges").fetchall():
+                    db.execute("UPDATE exchanges SET owner = ?, iris = ? WHERE rowid = ?",
+                               (self._seal(owner), self._seal(iris), rowid))
+                db.execute("PRAGMA user_version = 1")
+        self._compact()
         try:
             os.chmod(self.path, 0o600)
         except OSError:
             pass
+
+    def _db(self):
+        db = sqlite3.connect(self.path)
+        db.execute("PRAGMA secure_delete = ON")  # deleted rows are overwritten, not left in free pages
+        return db
+
+    def _compact(self) -> None:
+        with closing(self._db()) as db:
+            db.execute("VACUUM")  # rebuild the file so no old page survives
+
+    def _seal(self, text: str) -> str:
+        return self._fernet.encrypt(text.encode("utf-8")).decode("ascii")
+
+    def _open(self, token: str) -> str:
+        from cryptography.fernet import InvalidToken
+        try:
+            return self._fernet.decrypt(token.encode("ascii")).decode("utf-8")
+        except (InvalidToken, ValueError, UnicodeError):
+            return ""
 
     @staticmethod
     def _clean(text: str) -> str:
@@ -52,22 +99,26 @@ class Journal:
         if not owner or not iris:
             return
         now = self.clock()
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("INSERT INTO exchanges VALUES (?,?,?,?)", (now.isoformat(), session, owner, iris))
+        with closing(self._db()) as db, db:
+            db.execute("INSERT INTO exchanges VALUES (?,?,?,?)",
+                       (now.isoformat(), session, self._seal(owner), self._seal(iris)))
             db.execute("DELETE FROM exchanges WHERE at < ?", ((now - timedelta(days=self.days)).isoformat(),))
 
     def forget_all(self) -> int:
-        with closing(sqlite3.connect(self.path)) as db, db:
-            return db.execute("DELETE FROM exchanges").rowcount
+        with closing(self._db()) as db, db:
+            count = db.execute("DELETE FROM exchanges").rowcount
+        self._compact()
+        return count
 
     def _rows(self, since: datetime, until: datetime | None = None):
-        with closing(sqlite3.connect(self.path)) as db:
+        with closing(self._db()) as db:
             query = "SELECT at, session, owner, iris FROM exchanges WHERE at >= ?"
             params = [since.isoformat()]
             if until is not None:
                 query += " AND at < ?"
                 params.append(until.isoformat())
-            return db.execute(query + " ORDER BY at", params).fetchall()
+            rows = db.execute(query + " ORDER BY at", params).fetchall()
+        return [(at, session, self._open(owner), self._open(iris)) for at, session, owner, iris in rows]
 
     def recall(self, text: str, session: str, zone=None, *, recent: int = 3, matches: int = 6) -> str:
         """Earlier exchanges worth knowing for this message, formatted as labelled data (or '')."""

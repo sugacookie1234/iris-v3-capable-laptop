@@ -57,6 +57,30 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(self.journal.forget_all(), 1)
         self.assertEqual(self.journal.recall("what did we talk about?", "x", ZONE), "")
 
+    def test_the_file_never_holds_plain_text(self):
+        raw = self.journal.path.read_bytes()
+        self.assertNotIn(b"stay up late", raw)
+        self.assertNotIn(b"getting some sleep", raw)
+        self.assertTrue(self.journal.path.with_suffix(".key").is_file())
+
+    def test_forget_leaves_no_trace_in_the_file(self):
+        self.journal.add("My bank is called Northwind Savings.", "Noted, sir.", "today")
+        self.journal.forget_all()
+        raw = self.journal.path.read_bytes()
+        for leftover in (b"Northwind", b"stay up late", b"gAAAA"):   # gAAAA: start of every Fernet token
+            self.assertNotIn(leftover, raw)
+        self.assertFalse(Path(str(self.journal.path) + "-journal").exists())
+        self.assertFalse(Path(str(self.journal.path) + "-wal").exists())
+
+    def test_rows_from_the_unencrypted_first_version_are_encrypted(self):
+        path = Path(self.temp.name) / "old.sqlite3"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE exchanges (at TEXT NOT NULL, session TEXT NOT NULL, owner TEXT NOT NULL, iris TEXT NOT NULL)")
+            db.execute("INSERT INTO exchanges VALUES (?,?,?,?)", (self.clock.now.isoformat(), "old", "plain question", "plain answer"))
+        upgraded = Journal(path, clock=self.clock)
+        self.assertNotIn(b"plain question", path.read_bytes())
+        self.assertIn("plain answer", upgraded.recall("what did you say earlier?", "new", ZONE))
+
     def test_off_switch(self):
         self.assertFalse(enabled({"IRIS_JOURNAL": "off"}))
         self.assertTrue(enabled({}))
