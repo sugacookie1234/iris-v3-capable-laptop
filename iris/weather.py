@@ -37,17 +37,9 @@ def _about_me_city(settings) -> str | None:
     return match.group(1).strip() if match else None
 
 
-def location(settings) -> dict | None:
-    """{'latitude', 'longitude', 'name'} or None when the owner has not said where they are."""
+def _geocode(city: str) -> dict | None:
     from iris.desktop.dashboard import _coordinates, _fetch_json
-    lat, lon = settings.get("IRIS_WEATHER_LATITUDE"), settings.get("IRIS_WEATHER_LONGITUDE")
-    if lat and lon:
-        try:
-            latitude, longitude = _coordinates(float(lat), float(lon))
-            return {"latitude": latitude, "longitude": longitude, "name": settings.get("IRIS_WEATHER_CITY") or "your location"}
-        except (TypeError, ValueError):
-            pass
-    city = (settings.get("IRIS_WEATHER_CITY") or _about_me_city(settings) or "").strip()
+    city = (city or "").strip()
     if not city or len(city) > 60 or not re.fullmatch(r"[A-Za-zÀ-ÿ' .-]+", city):
         return None
     if city.lower() not in _geo_cache:
@@ -60,6 +52,38 @@ def location(settings) -> dict | None:
         _geo_cache[city.lower()] = (latitude, longitude, str(found.get("name") or city)[:60])
     latitude, longitude, name = _geo_cache[city.lower()]
     return {"latitude": latitude, "longitude": longitude, "name": name}
+
+
+def location(settings, place: str | None = None) -> dict | None:
+    """{'latitude', 'longitude', 'name', 'source', 'note'} or None when no place is known.
+
+    A place named in the request wins; then fixed coordinates; then Windows Location Services;
+    then the owner's city (setting or About me); then IRIS_LOCATION_FALLBACK.
+    """
+    from iris.desktop.dashboard import _coordinates
+    from iris.location import NOTES, windows_location
+    if place:
+        found = _geocode(place)
+        return dict(found, source="named", note="") if found else None
+    lat, lon = settings.get("IRIS_WEATHER_LATITUDE"), settings.get("IRIS_WEATHER_LONGITUDE")
+    if lat and lon:
+        try:
+            latitude, longitude = _coordinates(float(lat), float(lon))
+            return {"latitude": latitude, "longitude": longitude, "source": "settings", "note": "",
+                    "name": settings.get("IRIS_WEATHER_CITY") or "your saved location"}
+        except (TypeError, ValueError):
+            pass
+    here = windows_location(settings)
+    if here["state"] == "ok":
+        latitude, longitude = _coordinates(here["latitude"], here["longitude"])
+        return {"latitude": latitude, "longitude": longitude, "name": "your current location",
+                "source": "windows", "note": ""}
+    for source, city in (("city", settings.get("IRIS_WEATHER_CITY") or _about_me_city(settings)),
+                         ("fallback", settings.get("IRIS_LOCATION_FALLBACK"))):
+        found = _geocode(city or "")
+        if found:
+            return dict(found, source=source, note=NOTES.get(here["state"], ""))
+    return None
 
 
 def _load(latitude, longitude) -> dict:
@@ -94,7 +118,8 @@ def _windows(hours) -> list[str]:
     return text
 
 
-def forecast(settings, day: str = "today", *, now: datetime | None = None, loader=None) -> dict:
+def forecast(settings, day: str = "today", *, place: str | None = None, now: datetime | None = None,
+             loader=None) -> dict:
     from iris.desktop.dashboard import _condition
     from iris.security.guard import LockdownActive, ensure_not_locked
     if day not in ("today", "tomorrow"):
@@ -104,19 +129,21 @@ def forecast(settings, day: str = "today", *, now: datetime | None = None, loade
     except LockdownActive as locked:
         return {"status": "unavailable", "message": str(locked)}
     try:
-        place = location(settings)
+        where = location(settings, place)
     except (OSError, ValueError, KeyError, TypeError):
         return {"status": "unavailable", "message": "The weather service could not be reached."}
-    if place is None:
-        return {"status": "no_location", "message": "I don't know your city yet. Add a line like "
-                "'City: Montreal' to your About me note (IRIS/About me.md), or set IRIS_WEATHER_CITY."}
+    if where is None:
+        if place:
+            return {"status": "unknown_place", "message": f"I could not find a place called {place[:60]!r}."}
+        return {"status": "no_location", "message": "I don't know where you are: Windows location is off and no "
+                "city is set. Turn on location (Settings > Privacy > Location) or add 'City: ...' to About me."}
     try:
-        key = (place["latitude"], place["longitude"])
+        key = (where["latitude"], where["longitude"])
         cached = _forecast_cache.get(key)
         if loader is None and cached and time.monotonic() - cached[0] < CACHE_SECONDS:
             data = cached[1]
         else:
-            data = (loader or _load)(place["latitude"], place["longitude"])
+            data = (loader or _load)(where["latitude"], where["longitude"])
             if loader is None:
                 _forecast_cache[key] = (time.monotonic(), data)
         hourly, daily = data["hourly"], data["daily"]
@@ -129,12 +156,15 @@ def forecast(settings, day: str = "today", *, now: datetime | None = None, loade
                  for i, t in enumerate(hourly["time"]) if t.startswith(date)]
         if day == "today":
             hours = [h for h in hours if h["time"].replace(minute=0) >= local_now.replace(minute=0, second=0, microsecond=0, tzinfo=None)]
-        result = {"status": "ok", "location": place["name"], "day": day, "date": date,
+        result = {"status": "ok", "location": where["name"], "location_source": where["source"],
+                  "timezone": data.get("timezone"), "day": day, "date": date,
                   "high_c": daily["temperature_2m_max"][index], "low_c": daily["temperature_2m_min"][index],
                   "condition": _condition(int(daily["weather_code"][index])),
                   "snow_cm": round(sum(h["snow"] for h in hours), 1),
                   "precipitation_mm": round(sum(h["precip"] for h in hours), 1),
                   "precipitation_windows": _windows(hours), "source": "Open-Meteo"}
+        if where.get("note"):
+            result["location_note"] = f"Using {where['name']}: {where['note']}."
         if day == "today":
             current = data["current"]
             result.update(now_c=current["temperature_2m"], feels_like_c=current["apparent_temperature"],
@@ -147,15 +177,17 @@ def forecast(settings, day: str = "today", *, now: datetime | None = None, loade
 def register_weather(registry, settings) -> None:
     registry.register(ToolSpec(
         name="weather_forecast",
-        description=("Weather for the owner's city today or tomorrow: now and feels-like, high/low, "
+        description=("Weather where the owner is (or a city they name) today or tomorrow: now and feels-like, high/low, "
                      "rain or snow with timing and amounts. Read-only (Open-Meteo)."),
         authority=AuthorityLevel.GREEN, reversible=True, side_effects=(), required_permissions=("weather.read",),
-        timeout=20, arguments=(ToolArgument("day", "today or tomorrow (default today).", ArgumentType.STRING, False),),
+        timeout=20, arguments=(ToolArgument("day", "today or tomorrow (default today).", ArgumentType.STRING, False),
+                               ToolArgument("place", "A city the owner named, e.g. Toronto (default: where they are).",
+                                            ArgumentType.STRING, False)),
     ), partial(_tool, dict(settings)))
 
 
-def _tool(settings, day: str = "today") -> dict:
-    return forecast(settings, day)
+def _tool(settings, day: str = "today", place: str = "") -> dict:
+    return forecast(settings, day, place=place or None)
 
 
 WEATHER_WORDS = re.compile(r"\b(?:weather|forecast|snow\w*|rain\w*|raining|umbrella|cold outside|hot outside|"

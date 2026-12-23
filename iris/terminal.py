@@ -434,7 +434,7 @@ def load_config(environ: Mapping[str, str] | None = None) -> ChatConfig:
         council_plan=council_plan,
         mail_accounts=_mail_accounts(env),
         school=_school_settings(env),
-        weather=tuple(sorted((k, str(v)) for k, v in env.items() if k.startswith("IRIS_WEATHER")
+        weather=tuple(sorted((k, str(v)) for k, v in env.items() if k.startswith(("IRIS_WEATHER", "IRIS_LOCATION"))
                                 or k in ("IRIS_OBSIDIAN_VAULT", "IRIS_OBSIDIAN_ROOT"))),
     )
 

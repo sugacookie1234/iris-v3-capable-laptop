@@ -305,14 +305,14 @@ def build(root: Path, model: str):
         store.create(title="Essay outline", due_at=datetime.combine(TODAY + timedelta(days=20), datetime.min.time()).replace(
             hour=12).astimezone().isoformat())
     env = {k: v for k, v in effective_environment().items()
-           if not k.startswith(("IRIS_WORKSPACE", "IRIS_CALENDAR", "IRIS_MAIL_ACCOUNT", "IRIS_CALL_", "IRIS_SCHOOL", "IRIS_WEATHER"))}
+           if not k.startswith(("IRIS_WORKSPACE", "IRIS_CALENDAR", "IRIS_MAIL_ACCOUNT", "IRIS_CALL_", "IRIS_SCHOOL", "IRIS_WEATHER", "IRIS_LOCATION"))}
     for key in [k for k in env if re.fullmatch(r"IRIS_(?:\w+_)?MODEL", k)]:
         env[key] = model
     env.update({"IRIS_MODEL": model, "IRIS_TASKS_PATH": str(root / "tasks.sqlite3"),
                 "IRIS_GOALS_PATH": str(root / "goals.sqlite3"), "IRIS_MEMORY_PATH": str(root / "memory.sqlite3"),
                 "IRIS_OBSIDIAN_VAULT": str(vault), "IRIS_OBSIDIAN_ROOT": str(vault), "IRIS_OBSIDIAN_INDEX": "index.md",
                 "IRIS_CALENDAR_ROOT": str(root), "IRIS_CALENDAR_PATH": "calendar.ics", "IRIS_TIMEZONE": "America/New_York",
-                "IRIS_SCHOOL_BROWSER": "false"})
+                "IRIS_SCHOOL_BROWSER": "false", "IRIS_LOCATION": "off"})  # never the owner's real location
     usage = ProviderUsage(root / "provider_usage.sqlite3", env)
     config = load_config(env)
     config = replace(config, provider=replace(config.provider, usage=usage, timeout_seconds=90),

@@ -62,6 +62,10 @@ MAX_TOOL_STEPS = 5
 MAX_TOOL_CALLS = 8
 
 # Words that ask IRIS to change a task or goal (used to put the change in step 1).
+NAMED_PLACE = re.compile(r"\b(?:in|at|for|near)\s+([A-Z][A-Za-zÀ-ÿ'.-]+(?:\s+[A-Z][A-Za-zÀ-ÿ'.-]+){0,2})")
+NOT_PLACES = {"the", "today", "tomorrow", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday",
+              "saturday", "sunday", "january", "february", "march", "april", "may", "june", "july", "august",
+              "september", "october", "november", "december", "iris", "my", "this", "next", "class", "work"}
 GREETING = re.compile(r"^\s*(?:good\s+(?:morning|afternoon|evening|day)|hi|hello|hey|morning|evening|yo)\b", re.I)
 # A message that is only a greeting ("Good morning, IRIS."), not a greeting plus a request.
 GREETING_ONLY = re.compile(r"^\s*(?:good\s+(?:morning|afternoon|evening|day)|hi|hello|hey|morning|evening)"
@@ -485,9 +489,11 @@ class IRISBrain:
                                            if set(spec.required_permissions) <= self._tool_permissions}):
             # "I wonder what the weather is like, is it gonna snow?": a musing is still a request.
             # IRIS looks it up itself (read-only); the calendar can follow if the question needs it.
-            direct_read_call = ToolCall("weather_forecast",
-                                        {"day": "tomorrow" if re.search(r"\btomorrow\b", text, re.I) else "today"},
-                                        RequestOrigin.USER)
+            arguments = {"day": "tomorrow" if re.search(r"\btomorrow\b", text, re.I) else "today"}
+            named = NAMED_PLACE.search(text)
+            if named and named.group(1).split()[0].lower() not in NOT_PLACES:
+                arguments["place"] = named.group(1)  # "weather in Vancouver": the named place wins
+            direct_read_call = ToolCall("weather_forecast", arguments, RequestOrigin.USER)
         if self._tool_executor is not None:
             tool_specs = tuple(spec for spec in self._tool_executor.specifications()
                                if set(spec.required_permissions) <= self._tool_permissions and (
