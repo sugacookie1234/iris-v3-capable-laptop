@@ -897,3 +897,15 @@ Live/manual test + device/provider: Dell. Real Start list: 167 entries, 121 open
 Privacy/cost/permission impact: no model call; launch is `explorer.exe shell:AppsFolder\<AppID>` from Windows' own list (no shell, no arguments); terminals, interpreters, admin tools, uninstallers and script files are never opened; first launch asks the owner (YELLOW approval) and a yes adds it to `apps.json` (owner-editable; hand-added unsafe entries are ignored); lockdown blocks launches; every launch is in the action history
 Unresolved limitations: opening a specific file or website with an app is not built yet; launches are reported as requested, not verified visible
 Next action: owner tries "open Spotify" in the IRIS window
+### 2026-12-22 Security-relevant package updates (Claude)
+
+Date: 2026-12-22
+Capability IDs: platform security
+PR / commit: branch `phase1/agent-loop` (subject `[Claude] Update security-relevant packages`)
+Status before -> after: certifi 2026.10.19 -> 2026.11.20, cryptography 50.0.2 -> 51.0.1, urllib3 2.8.0 -> 2.8.1, idna 3.20 -> 3.22, websockets 17.3 -> 17.4; all pinned in requirements.txt. pip stays 26.2 (its self-update was refused by Windows while IRIS was running from the same environment; IRIS does not use pip at runtime)
+Code paths changed: `requirements.txt`, `tests/test_project_backup.py` (cryptography 51 made Fernet a compiled class whose methods cannot be patched on an instance; the encryption-failure test now hands the backup code a failing cipher instead)
+Automated test command + count: `.venv\Scripts\python.exe -m unittest discover -s tests -q` -> 1,682 OK; `pip check` clean
+Live/manual test + device/provider: Dell; updated packages import; backup encrypt/restore round trips pass
+Privacy/cost/permission impact: downloaded from PyPI with the owner's approval in this session; two leftover folders from the failed pip self-update were removed
+Unresolved limitations: pip 26.3.1 can be applied later with IRIS closed: `.venv\Scripts\python.exe -m pip install pip==26.3.1`; Python is still 3.13.1; SSLKEYLOGFILE (Avast) unchanged by request
+Next action: none

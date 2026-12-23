@@ -9,4 +9,11 @@ pywebview==6.2.1; sys_platform == "win32"
 pythonnet==3.2.1; sys_platform == "win32"
 
 # Authenticated portable backup encryption.
-cryptography==50.0.2
+cryptography==51.0.1
+
+# Security-relevant pins (updated 2026-12-22 with the owner's approval).
+certifi==2026.11.20
+urllib3==2.8.1
+idna==3.22
+# School browser (DevTools connection).
+websockets==17.4

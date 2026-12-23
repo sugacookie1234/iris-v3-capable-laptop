@@ -7,7 +7,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from cryptography.fernet import Fernet
 from iris import backup
@@ -172,7 +172,11 @@ class ProjectBackupTests(unittest.TestCase):
             self.assertFalse(list(self.root.glob('.iris-restore-*')))
 
     def test_archive_encryption_failure_never_publishes_plaintext(self):
-        with patch.object(self.archive_cipher,'encrypt',side_effect=OSError('synthetic encryption failure')):
+        # cryptography 51 made Fernet a compiled class whose methods cannot be patched on an
+        # instance, so the backup code is handed a cipher whose encryption always fails instead.
+        failing = Mock(wraps=self.archive_cipher)
+        failing.encrypt.side_effect = OSError('synthetic encryption failure')
+        with patch('iris.backup._cipher', return_value=failing):
             with self.assertRaises(OSError): self.create()
         self.assertFalse(self.archive.exists())
         self.assertFalse(list(self.root.glob('.iris-backup-*')))
