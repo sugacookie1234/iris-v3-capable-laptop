@@ -72,7 +72,7 @@ function setState(value){
   state=value;document.body.className='state-'+value;wakeOrb();
   const ready=monitor?.active;
   const idle=micPaused?'Microphone paused':ready?'Standing by':monitor?.active?'Audio paused':'Ready when you are';
-  $('status').textContent={idle,listening:followUpListening?'Listening for a follow-up':'Listening',thinking:'Thinking',speaking:'Speaking',preparing:'Preparing voice',Transcribing:'Understanding'}[value]||value;
+  $('status').textContent={idle,listening:followUpListening?'Listening for a follow-up':'Listening',thinking:'Thinking',speaking:activated?'Speaking · Space to interrupt':'Speaking',preparing:'Preparing voice',Transcribing:'Understanding'}[value]||value;
   $('wakeHint').textContent=micPaused||monitor?.active&&!ready?'Tap the core to resume standby.':pendingId?'Double clap, then approve or cancel.':ready?(muted?'Double clap to wake · replies muted':'Double clap to wake · or hold Space'):'One click to enable your microphone.';
   if(value==='listening')$('wakeHint').textContent=followUpListening?'Speak to continue · silence returns to standby':'Speak naturally · pause to send · Escape to cancel';
 }
@@ -273,7 +273,8 @@ async function send(text,context={}){
   if(spokenReply!==null)scheduleFollowUp(turn,context);
 }
 function startListening(timed=false,followUp=false){
-  if(disposed||(busy&&!pendingId)||listening||micPaused)return;
+  // Speaking a finished reply is not "busy": pressing Space then interrupts IRIS and listens.
+  if(disposed||(busy&&!pendingId&&state!=='speaking'&&state!=='preparing')||listening||micPaused)return;
   if(!recordedInput&&!useNativeInput()){toast('This interface cannot record microphone audio. Update IRIS with setup.bat or try Google Chrome.');return;}
   cancelFollowUp();followUpListening=followUp;
   recordingApprovalId=pendingId;stopSpeaking();recordedInput.start(30000,monitor?.device||null,{autoStop:timed,initialSilenceMs:followUp?5000:6000});

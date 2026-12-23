@@ -195,3 +195,25 @@ whose answer must name its source.
 - Fixed: the grounding sources field clashed with web-research links (renamed `answer_sources`).
 
 Intent group (5 new cases, 67 total): **5/5**, median 2.3 s; plain questions get no acknowledgement.
+## Voice latency (2026-12-23)
+
+Measured with a synthetic spoken phrase ("What is on my calendar tomorrow?", Windows' offline voice),
+the owner's Fish key and the benchmark world; no microphone, no owner data.
+
+| Stage | Time |
+|---|---|
+| End-of-speech silence wait (window and native listener) | 1.10 s (fixed setting) |
+| Speech check (local VAD) | 0.01 s |
+| Transcription (Fish) | 0.48 s |
+| Answer (model + calendar lookup) | 2.02 s |
+| Speech, first sound (Fish, streamed) | 0.31 s |
+
+End of speech to first sound: ~3.9 s for a lookup question without the acknowledgement; ~1.9 s with
+it (the instant "Checking your calendar, sir." is spoken as soon as the transcript arrives, before
+the lookup). The answer step is the biggest delay and the acknowledgement covers it.
+The 1.1 s silence wait is kept: shorter cuts people off mid-pause.
+
+Interrupting: Escape always stopped IRIS. Space (push to talk) was ignored while IRIS spoke, because
+a finished reply still counted as busy; it now stops the reply and starts listening ("Speaking ·
+Space to interrupt"). The double clap stays off while IRIS speaks (its own voice could trigger it).
+Talking over IRIS needs echo cancellation: part of the wake-word plan.
