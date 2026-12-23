@@ -62,8 +62,14 @@ const jobs=typeof JobsFeed==='undefined'?null:new JobsFeed({api,
   onUnavailable:()=>{$('jobsHint').textContent='Jobs connection unavailable · retrying';}
 });
 function toast(text){$('toast').textContent=text;$('toast').style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').style.display='none',9000);}
+// The orb rests after 45 s of idleness (rings stop) and wakes on any activity: spinning rings
+// at 60 frames a second cost about a third of a CPU core while nothing was happening.
+let calmTimer=null;
+function wakeOrb(){document.documentElement.classList.remove('calm');clearTimeout(calmTimer);
+  calmTimer=setTimeout(()=>{if(state==='idle'&&!busy)document.documentElement.classList.add('calm');else wakeOrb();},45000);}
+for(const type of ['keydown','pointerdown','pointermove','focus'])window.addEventListener(type,wakeOrb,{passive:true});
 function setState(value){
-  state=value;document.body.className='state-'+value;
+  state=value;document.body.className='state-'+value;wakeOrb();
   const ready=monitor?.active;
   const idle=micPaused?'Microphone paused':ready?'Standing by':monitor?.active?'Audio paused':'Ready when you are';
   $('status').textContent={idle,listening:followUpListening?'Listening for a follow-up':'Listening',thinking:'Thinking',speaking:'Speaking',preparing:'Preparing voice',Transcribing:'Understanding'}[value]||value;
@@ -130,7 +136,14 @@ function initAudio(){
   audioCtx.onstatechange=()=>{if(!disposed)standbyStatus(Boolean(monitor?.active));};
   const source=audioCtx.createMediaElementSource(voice);analyser=audioCtx.createAnalyser();analyser.fftSize=512;
   source.connect(analyser);analyser.connect(audioCtx.destination);const samples=new Uint8Array(analyser.fftSize);
-  function meter(){let level=0;if(!voice.paused){analyser.getByteTimeDomainData(samples);level=Math.min(1,Math.sqrt(samples.reduce((s,v)=>s+((v-128)/128)**2,0)/samples.length)*4);}reactor.style.setProperty('--level',level.toFixed(3));requestAnimationFrame(meter);}requestAnimationFrame(meter);
+  // The voice meter runs only while audio plays and only touches the style when the level changes;
+  // an endless per-frame update kept the renderer and GPU busy while IRIS was idle.
+  let meterRunning=false,lastLevel=-1;
+  function meter(){let level=0;if(!voice.paused){analyser.getByteTimeDomainData(samples);level=Math.min(1,Math.sqrt(samples.reduce((s,v)=>s+((v-128)/128)**2,0)/samples.length)*4);}
+    if(Math.abs(level-lastLevel)>0.004){reactor.style.setProperty('--level',level.toFixed(3));lastLevel=level;}
+    if(voice.paused&&level===0){meterRunning=false;return;}requestAnimationFrame(meter);}
+  function startMeter(){if(!meterRunning){meterRunning=true;requestAnimationFrame(meter);}}
+  voice.addEventListener('play',startMeter);startMeter();
   monitor=new NativeStandbyMonitor({api,onTrigger:()=>startListening(true),onStatus:standbyStatus,
     isBusy:()=>micPaused||listening||(busy&&!pendingId)||state==='speaking'||state==='preparing'});
 }
