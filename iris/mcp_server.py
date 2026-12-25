@@ -84,7 +84,7 @@ class IrisTools:
         return tools
 
     @staticmethod
-    def _approval(plan):
+    def _approval(plan, caution: str = ""):
         """Who approves a record change.
 
         Only the owner, in the IRIS window, through the approval bridge; anything but an
@@ -96,7 +96,7 @@ class IrisTools:
         url, token = os.environ.get("IRIS_APPROVAL_URL"), os.environ.get("IRIS_APPROVAL_TOKEN")
         if url and token:
             from iris.claude_code.approvals import ask_owner
-            return Approval(plan.id, ask_owner(url, token, describe_change(plan)))
+            return Approval(plan.id, ask_owner(url, token, caution + describe_change(plan)))
         return Approval(plan.id, False)
 
     def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -104,11 +104,19 @@ class IrisTools:
         spec = self.specs.get(name)
         if spec is None:
             return _text_result(f"Unknown IRIS tool: {name}", error=True)
+        # A change requested after IRIS returned free text (a note or document) may come from text
+        # planted in it. The owner still decides, but the approval says so (2026-12-24).
+        import time
+        recent = time.monotonic() - getattr(self, "_free_text_read", float("-inf")) < FREE_TEXT_WINDOW
+        caution = ("" if _reads_only(spec) or not recent else
+                   "Caution: this change follows a read of your notes or documents; approve only if you asked for it. ")
         result = self.executor.execute(
             ToolCall(name, arguments, RequestOrigin.USER),
             authority=AuthorityContext(explicitly_requested=_reads_only(spec), permissions=self.permissions),
-            approve=self._approval,
+            approve=lambda plan: self._approval(plan, caution),
         )
+        if name in FREE_TEXT_TOOLS and result.status != ResultStatus.FAILED:
+            self._free_text_read = time.monotonic()
         if result.status == ResultStatus.FAILED:
             failure = result.failure
             return _text_result(f"{name} failed ({failure.code.value}): {failure.message}" if failure
@@ -116,6 +124,11 @@ class IrisTools:
         payload = json.dumps({"tool": name, "receipt": result.receipt_id, "result": result.value},
                              ensure_ascii=False, default=str)
         return _text_result(DATA_NOTICE + "\n" + payload)
+
+
+# Tools whose output is free text another person could have written into (notes, documents, job ads).
+FREE_TEXT_TOOLS = frozenset({"obsidian_read", "obsidian_search", "jobs_search", "workspace_read", "workspace_search"})
+FREE_TEXT_WINDOW = 600.0  # seconds
 
 
 _ACTIONS = {"tasks_create": "Create task", "tasks_complete": "Complete task", "tasks_delete": "Delete task",

@@ -66,6 +66,21 @@ class McpHandlerTests(unittest.TestCase):
         self.assertIn("Call the bank", listed)
         self.assertTrue((Path(self.tmp.name) / "tasks.sqlite3").exists())
 
+    def test_a_change_soon_after_a_free_text_read_is_flagged_to_the_owner(self):
+        import time
+        asked = []
+        bridge = ApprovalBridge(lambda summary: (asked.append(summary), True)[1])
+        self.addCleanup(bridge.close)
+        with patch.dict(os.environ, bridge.environment()):
+            self.ask("tools/call", {"name": "tasks_list", "arguments": {}})  # IRIS's own records: no flag
+            self.ask("tools/call", {"name": "tasks_create", "arguments": {"title": "First"}})
+            self.tools._free_text_read = time.monotonic()  # as after obsidian_read returned a note
+            self.ask("tools/call", {"name": "tasks_create", "arguments": {"title": "Second"}})
+            self.tools._free_text_read -= 601  # ten minutes later the flag lapses
+            self.ask("tools/call", {"name": "tasks_create", "arguments": {"title": "Third"}})
+        self.assertEqual(["Caution:" in summary for summary in asked], [False, True, False])
+        self.assertIn("Create task (title: 'Second')", asked[1])
+
     def test_bad_calls_are_errors_not_crashes(self):
         unknown = self.ask("tools/call", {"name": "shell", "arguments": {"cmd": "dir"}})["result"]
         self.assertTrue(unknown["isError"])
