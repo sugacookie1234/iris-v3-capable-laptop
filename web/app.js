@@ -292,7 +292,7 @@ function startListening(timed=false,followUp=false){
 function stopListening(){if(recordedInput?.active)recordedInput.stop();}
 function pauseMic(){cancelFollowUp();activationVersion++;activating=false;$('wake').disabled=false;micPaused=true;saveStandby('paused');recordedInput?.cancel();monitor?.stop();stopSpeaking();$('muteBtn').textContent='Resume mic';$('muteBtn').setAttribute('aria-pressed','true');setState(busy?'thinking':'idle');}
 function editable(target){return target!==reactor&&(target.closest('input,textarea,select,button,dialog')||target.isContentEditable);}
-document.addEventListener('keydown',event=>{if(event.code==='Space'&&!event.repeat&&!editable(event.target)&&activated){event.preventDefault();startListening();}if(event.code==='Escape'){speechTurn++;cancelFollowUp();stopSpeaking();recordedInput?.cancel();setState(busy?'thinking':'idle');}});
+document.addEventListener('keydown',event=>{if(event.code==='Space'&&!event.repeat&&!editable(event.target)&&activated){event.preventDefault();startListening();}if(event.code==='Escape'){speechTurn++;if(busy)api('/api/chat',{text:'stop the task',mode:'auto'}).catch(()=>{});  /* stops a running desktop task; otherwise ignored while busy */cancelFollowUp();stopSpeaking();recordedInput?.cancel();setState(busy?'thinking':'idle');}});
 document.addEventListener('keyup',event=>{if(event.code==='Space'&&!editable(event.target)){event.preventDefault();stopListening();}});
 function coreAction(){if(!activated||micPaused||!monitor?.active||audioCtx?.state!=='running')activate();else if(listening)stopListening();else startListening(true);}
 reactor.addEventListener('click',coreAction);reactor.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();coreAction();}});

@@ -100,6 +100,11 @@ class DesktopRuntime:
         self._notes_briefing = None
         self.desktop_commands = DesktopCommands(self.config, self.data_dir, ROOT,
             approve=self._tool_approval, history=self.action_history)
+        from iris.desktop.desktop_task import DesktopTask
+        from uuid import uuid4 as _uuid4
+        self.desktop_task = DesktopTask(self.desktop_commands.handle,
+                                       lambda summary: self.approve(summary, _uuid4().hex) is True,
+                                       history=self.action_history)
         self.brain = brain or create_brain(self.config, memory_path=self.memory_path)
         self.brain._journal, self.brain._journal_session = self.journal, self.journal_session
         executor = getattr(self.brain, '_tool_executor', None)
@@ -1006,7 +1011,14 @@ class DesktopRuntime:
             message = ('Cancellation requested. Completed reads are not undone.' if changed
                        else 'No active matching plan was cancelled.')
             return {'reply':message,'spoken_reply':message,'route':'LOCAL','public_context':False}
+        said = text.lower().strip().rstrip('.!?')
+        task = getattr(self, 'desktop_task', None)
+        if task is not None and task.running and said in ('stop', 'stop the task', 'stop it', 'cancel', 'cancel the task'):
+            task.stop()  # checked before every step; the step already running finishes
+            return {'reply': 'Stopping, sir. No further steps will start.', 'route': 'LOCAL', 'public_context': False}
         if text.lower().strip().rstrip('.!?') in ('/windows cancel', 'cancel the current operation'):
+            if task is not None:
+                task.stop()
             if self._windows_productivity is not None:
                 self._windows_productivity.cancel()
             if self._notepad_pilot is not None:
@@ -1067,7 +1079,7 @@ class DesktopRuntime:
             # Authoritative local commands retain priority over broad interpretation.
             local_answer = self._awareness_command(text) if enabled and mode == 'auto' else None
             if local_answer is None and enabled and mode == 'auto':
-                local_answer = self.desktop_commands.handle(text)
+                local_answer = self.desktop_task.run(text) or self.desktop_commands.handle(text)
             if local_answer is None:
                 local_answer = self._semantic_answer(text) if mode == 'auto' else None
             if local_answer is None:
@@ -1075,7 +1087,7 @@ class DesktopRuntime:
             if local_answer is None and not enabled:
                 local_answer = self._awareness_command(text) if mode == 'auto' else None
             if local_answer is None and mode == 'auto' and not enabled:
-                local_answer = self.desktop_commands.handle(text)
+                local_answer = self.desktop_task.run(text) or self.desktop_commands.handle(text)
             private_local_answer = local_answer is not None and not local_answer.get('public_context', False)
             if local_answer is not None:
                 self._publish_visual(local_answer)
