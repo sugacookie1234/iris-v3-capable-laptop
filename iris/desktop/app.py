@@ -69,6 +69,22 @@ def allow_visual_activation(window):
     set_style(handle,-20,style & ~0x08000000)
 
 
+def warm_up():
+    """Do the slow first-use work in the background, so the owner's first request does not wait for it."""
+    try:  # memory search: loading it added 5 to 7 s to the first reply (measured 2026-12-30)
+        from iris.memory.embeddings import get_embedder
+        embedder = get_embedder()
+        if embedder is not None:
+            embedder.embed(['ready'])
+    except Exception as exc:
+        LOG.info('Memory search loads on first use instead: %s', type(exc).__name__)
+    try:  # Windows' Start-apps list, for the first "open Spotify"
+        from iris.desktop.app_catalog import installed
+        installed()
+    except Exception as exc:
+        LOG.info('App list loads on first use instead: %s', type(exc).__name__)
+
+
 def run_window(webview, runtime, port=8766):
     """Keep server ownership explicit; no browser is opened and no orphan remains."""
     server = None
@@ -144,12 +160,7 @@ def run_window(webview, runtime, port=8766):
             _SPARE.activate()
         except Exception:
             LOG.info('Tool worker pre-start unavailable; tools start on demand.')
-        try:  # read Windows' Start-apps list now, so the first "open Spotify" does not wait ~1 s
-            import threading as _threads  # a plain "import threading" here would shadow the module above
-            from iris.desktop.app_catalog import installed
-            _threads.Thread(target=installed, name='iris-app-list', daemon=True).start()
-        except Exception:
-            pass
+        threading.Thread(target=warm_up, name='iris-warm-up', daemon=True).start()
         webview.start(gui='edgechromium', debug=False, private_mode=False,
                       storage_path=str(Path(runtime.data_dir) / 'webview'))
     finally:

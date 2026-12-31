@@ -17,6 +17,12 @@ from iris.desktop import app, browser
 LOCAL_TIMEOUT = 15  # localhost requests; slow under antivirus web filtering, still catches a hang
 
 
+def setUpModule():
+    warm = patch('iris.desktop.app.warm_up')  # never load the real memory model or app list here
+    warm.start()
+    unittest.addModuleCleanup(warm.stop)
+
+
 class Event:
     def __init__(self):
         self.handlers = []
