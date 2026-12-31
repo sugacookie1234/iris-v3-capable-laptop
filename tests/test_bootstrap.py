@@ -6,13 +6,16 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from iris.desktop.server import DesktopServer
 
+LOCAL_TIMEOUT = 15  # localhost requests; slow under antivirus web filtering, still catches a hang
+
+
 class BootstrapTests(unittest.TestCase):
     def setUp(self):
         self.server=DesktopServer(('127.0.0.1',0),SimpleNamespace())
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
         self.addCleanup(self.server.server_close);self.addCleanup(self.server.shutdown)
     def request(self,method,path,body=None,origin=None):
-        c=http.client.HTTPConnection(*self.server.server_address,timeout=3)
+        c=http.client.HTTPConnection(*self.server.server_address,timeout=LOCAL_TIMEOUT)
         try:
             headers={'Content-Type':'application/json','X-IRIS-Request':'1'}
             if origin:headers['Origin']=origin
@@ -55,7 +58,7 @@ class BootstrapTests(unittest.TestCase):
         self.server.limits=UsageLimits({'IRIS_LIMIT_CHAT_PER_MINUTE':'1'})
         self.server.runtime.chat=Mock(return_value={'reply':'Synthetic'})
         for expected in (200,429):
-            c=http.client.HTTPConnection(*self.server.server_address,timeout=3)
+            c=http.client.HTTPConnection(*self.server.server_address,timeout=LOCAL_TIMEOUT)
             try:
                 c.request('POST','/api/chat',json.dumps({'text':'hello'}),
                     {'Cookie':'iris_session='+self.server.session,'X-IRIS-Request':'1','Content-Type':'application/json'})
@@ -84,7 +87,7 @@ class BootstrapTests(unittest.TestCase):
             token=self.server.visual_bootstrap_url().split('#pair=')[1]
             lease=self.server.redeem_visual(token)
             for cookie,key,expected in [('',lease,403),('iris_visual='+self.server._visual_cookie,'public-visual-id',403),('iris_visual='+self.server._visual_cookie,lease,200)]:
-                c=http.client.HTTPConnection(*self.server.server_address,timeout=3)
+                c=http.client.HTTPConnection(*self.server.server_address,timeout=LOCAL_TIMEOUT)
                 try:
                     c.request('GET','/api/visual/state',headers={'Host':f'localhost:{self.server.server_address[1]}','Cookie':cookie,'X-IRIS-Visual':key})
                     response=c.getresponse();self.assertEqual(response.status,expected);response.read()
@@ -101,7 +104,7 @@ class BootstrapTests(unittest.TestCase):
         cookie=self.server._visual_cookie
         for supplied,revoked,expected in [('https://example.invalid',False,403),(origin,False,200),(origin,True,403)]:
             if revoked:self.server.revoke_visual()
-            c=http.client.HTTPConnection(*self.server.server_address,timeout=3)
+            c=http.client.HTTPConnection(*self.server.server_address,timeout=LOCAL_TIMEOUT)
             try:
                 c.request('POST','/api/visual/update',json.dumps({'id':'public','revision':1,'changes':{'rate':8}}),
                     {'Host':f'localhost:{self.server.server_address[1]}','Cookie':'iris_visual='+cookie,'X-IRIS-Request':'1','X-IRIS-Visual':lease,'Origin':supplied,'Content-Type':'application/json'})

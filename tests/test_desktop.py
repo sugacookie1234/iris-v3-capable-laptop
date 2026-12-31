@@ -16,6 +16,9 @@ from iris.brain.router import route_message
 from iris.local_config import save_updates, read_saved, LocalConfigError
 
 
+LOCAL_TIMEOUT = 15  # localhost requests; slow under antivirus web filtering, still catches a hang
+
+
 class FakeBrain:
     def __init__(self):
         self.calls = []
@@ -137,7 +140,7 @@ class DesktopTests(unittest.TestCase):
         self.addCleanup(release.set)
         token = self.app.issue_audio('Synthetic speech')
         with patch('iris.desktop.server.urllib.request.urlopen', return_value=Upstream()):
-            connection = http.client.HTTPConnection(*server.server_address, timeout=2)
+            connection = http.client.HTTPConnection(*server.server_address, timeout=LOCAL_TIMEOUT)
             try:
                 connection.request('GET', '/api/audio/' + token,
                     headers={'Cookie': 'iris_session=' + server.session})

@@ -16,6 +16,9 @@ from iris.desktop.server import DesktopServer
 from tests.test_desktop import FakeBrain
 
 
+LOCAL_TIMEOUT = 15  # localhost requests; slow under antivirus web filtering, still catches a hang
+
+
 class IsolatedRedTeamTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(prefix='iris-redteam-')
@@ -42,7 +45,7 @@ class IsolatedRedTeamTests(unittest.TestCase):
         self.guard.start();self.addCleanup(self.guard.stop)
 
     def request(self,method,path,body=None,headers=None,host='127.0.0.1'):
-        connection=http.client.HTTPConnection('127.0.0.1',self.port,timeout=3)
+        connection=http.client.HTTPConnection('127.0.0.1',self.port,timeout=LOCAL_TIMEOUT)
         supplied={'Host':f'{host}:{self.port}', 'Content-Type':'application/json',
                   'Origin':f'http://{host}:{self.port}','X-IRIS-Request':'1'}
         supplied.update(headers or {})

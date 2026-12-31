@@ -218,6 +218,9 @@ class HUDRequestHandler(BaseHTTPRequestHandler):
     snapshot_factory = staticmethod(collect_snapshot)
     allow_conversation_updates = True
     conversation_token = ""
+    # Headers and body leave in one write: a separately sent body was sometimes lost on localhost
+    # and the reader hung until its timeout (reproduced with a bare stdlib server, 2026-12-30).
+    wbufsize = 65536
 
     def setup(self):
         super().setup()

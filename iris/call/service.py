@@ -172,6 +172,9 @@ class CallServer(ThreadingHTTPServer):
 
 class CallHandler(BaseHTTPRequestHandler):
     server: CallServer
+    # Headers and body leave in one write: a separately sent body was sometimes lost on localhost
+    # and the reader hung until its timeout (reproduced with a bare stdlib server, 2026-12-30).
+    wbufsize = 65536
 
     def log_message(self, *args):  # no request logging: paths contain the one-time token
         pass

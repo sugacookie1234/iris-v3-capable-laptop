@@ -29,6 +29,9 @@ from tests.test_voice_microphone import FakeAudioModule, FakeClock
 from tests.usage_isolation import setUpModule  # noqa: F401  keeps the real usage budget untouched
 
 
+LOCAL_TIMEOUT = 15  # localhost requests; slow under antivirus web filtering, still catches a hang
+
+
 class LiveHUDTests(unittest.TestCase):
     def setUp(self):
         clear_conversation()
@@ -50,7 +53,7 @@ class LiveHUDTests(unittest.TestCase):
         _, url = self.server()
         update_conversation(state="thinking", user_speech="What is 1/2?",
                             response="IRIS says 1/2. <not markup>")
-        with urlopen(url + "/api/conversation", timeout=2) as response:
+        with urlopen(url + "/api/conversation", timeout=LOCAL_TIMEOUT) as response:
             self.assertEqual(response.headers["Cache-Control"], "no-store")
             self.assertEqual(json.load(response), conversation_snapshot())
 
@@ -65,7 +68,7 @@ class LiveHUDTests(unittest.TestCase):
         ):
             # Windows can reset a connection closed with an unread rejected body.
             with self.subTest(headers=headers), self.assertRaises((HTTPError, ConnectionResetError)) as error:
-                urlopen(Request(url + "/api/conversation", data=body, headers=headers), timeout=2)
+                urlopen(Request(url + "/api/conversation", data=body, headers=headers), timeout=LOCAL_TIMEOUT)
             if isinstance(error.exception, HTTPError):
                 self.assertIn(error.exception.code, (400, 403, 415))
                 error.exception.close()
@@ -95,7 +98,7 @@ class LiveHUDTests(unittest.TestCase):
         _, url = self.server()
         with patch.dict(os.environ, {"IRIS_API_KEY": "synthetic-sensitive-value"}):
             update_conversation(response="synthetic-sensitive-value")
-            with urlopen(url + "/api/conversation", timeout=2) as response:
+            with urlopen(url + "/api/conversation", timeout=LOCAL_TIMEOUT) as response:
                 self.assertEqual(json.load(response)["response"], "[redacted]")
 
     def test_invalid_bridge_payload_does_not_change_existing_view(self):
@@ -343,7 +346,7 @@ print("cleared", flush=True)
                                    text=True)
         try:
             self.assertEqual(read_line(process.stdout).strip(), "ready")
-            with urlopen(url + "/api/conversation", timeout=2) as response:
+            with urlopen(url + "/api/conversation", timeout=LOCAL_TIMEOUT) as response:
                 snapshot = json.load(response)
             self.assertEqual(snapshot["response"], "IRIS remote reply")
             self.assertEqual(snapshot["user_speech"], "Synthetic remote speech")
@@ -360,7 +363,7 @@ print("cleared", flush=True)
     def test_static_assets_are_local_uncached_and_motion_is_state_gated(self):
         _, url = self.server()
         for path in ("/hud.css", "/hud.js"):
-            with urlopen(url + path, timeout=2) as response:
+            with urlopen(url + path, timeout=LOCAL_TIMEOUT) as response:
                 body = response.read().decode()
                 self.assertEqual(response.headers["Cache-Control"], "no-store")
             self.assertNotIn("https://", body)

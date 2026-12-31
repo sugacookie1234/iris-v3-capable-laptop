@@ -14,6 +14,9 @@ import webbrowser
 from iris.desktop import app, browser
 
 
+LOCAL_TIMEOUT = 15  # localhost requests; slow under antivirus web filtering, still catches a hang
+
+
 class Event:
     def __init__(self):
         self.handlers = []
@@ -38,7 +41,7 @@ class FakeWebview:
     def start(self, **kwargs):
         self.start_kwargs = kwargs
         target = urlsplit(self.url)
-        connection = http.client.HTTPConnection(target.hostname, target.port, timeout=3)
+        connection = http.client.HTTPConnection(target.hostname, target.port, timeout=LOCAL_TIMEOUT)
         try:
             connection.request('GET', '/')
             response = connection.getresponse()

@@ -9,6 +9,9 @@ from unittest.mock import Mock, patch
 from iris.desktop import server as module
 
 
+LOCAL_TIMEOUT = 15  # localhost requests; slow under antivirus web filtering, still catches a hang
+
+
 class NativeClapApiTests(unittest.TestCase):
     def setUp(self):
         self.listener = Mock(spec=['update', 'stop', 'close'])
@@ -35,7 +38,7 @@ class NativeClapApiTests(unittest.TestCase):
             'X-IRIS-Request': '1', 'Content-Type': 'application/json'}
 
     def request(self, method, path, body=None, headers=None, *, raw=False):
-        connection = http.client.HTTPConnection(*self.server.server_address, timeout=3)
+        connection = http.client.HTTPConnection(*self.server.server_address, timeout=LOCAL_TIMEOUT)
         try:
             encoded = body if raw else None if body is None else json.dumps(body)
             connection.request(method, path, encoded,

@@ -14,6 +14,9 @@ from iris.desktop.server import DesktopServer
 from tests.test_desktop import FakeBrain
 
 
+LOCAL_TIMEOUT = 15  # localhost requests; slow under antivirus web filtering, still catches a hang
+
+
 class DesktopJobTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -92,7 +95,7 @@ class DesktopJobTests(unittest.TestCase):
                    'Content-Type': 'application/json'}
 
         def request(method, path, value=None, supplied=None):
-            connection = http.client.HTTPConnection(*server.server_address, timeout=3)
+            connection = http.client.HTTPConnection(*server.server_address, timeout=LOCAL_TIMEOUT)
             try:
                 connection.request(method, path, json.dumps(value) if value is not None else None,
                                    headers if supplied is None else supplied)

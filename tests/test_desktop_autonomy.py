@@ -17,6 +17,8 @@ from iris.tools.models import ExecutionPlan, ToolSpec, AuthorityLevel, RequestOr
 from tests.test_desktop import FakeBrain
 
 
+LOCAL_TIMEOUT = 15  # localhost requests; slow under antivirus web filtering, still catches a hang
+
 class AutonomyIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -153,7 +155,7 @@ class AutonomyIntegrationTests(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        connection = http.client.HTTPConnection(*server.server_address, timeout=3)
+        connection = http.client.HTTPConnection(*server.server_address, timeout=LOCAL_TIMEOUT)
         self.addCleanup(connection.close)
         connection.request('GET', '/api/activity')
         response = connection.getresponse()

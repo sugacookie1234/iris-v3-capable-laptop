@@ -15,6 +15,9 @@ from tests.test_desktop import FakeBrain
 from tests.test_fish_audio import Response
 
 
+LOCAL_TIMEOUT = 15  # localhost requests; slow under antivirus web filtering, still catches a hang
+
+
 class DeliveryTests(unittest.TestCase):
     def test_sentence_ending_name_is_pronounced_without_rewriting_identifiers(self):
         self.assertEqual(normalize_tts_text('Ready, IRIS. IRIS.txt IRIS-v2 /IRIS'),
@@ -73,7 +76,7 @@ class DeliveryTests(unittest.TestCase):
                 'IRIS_FISH_API_KEY': 'fake-key'}, data_dir=Path(directory), brain=FakeBrain())
             server = DesktopServer(('127.0.0.1', 0), runtime)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            connection = http.client.HTTPConnection(*server.server_address, timeout=3)
+            connection = http.client.HTTPConnection(*server.server_address, timeout=LOCAL_TIMEOUT)
             try:
                 headers = {'Cookie': 'iris_session=' + server.session, 'X-IRIS-Request': '1',
                            'Content-Type': 'application/json'}
@@ -93,7 +96,7 @@ class DeliveryTests(unittest.TestCase):
                 'IRIS_AUTO_ORGANIZE_ENABLED': 'false'}, data_dir=Path(directory), brain=FakeBrain())
             server = DesktopServer(('127.0.0.1', 0), runtime)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            connection = http.client.HTTPConnection(*server.server_address, timeout=3)
+            connection = http.client.HTTPConnection(*server.server_address, timeout=LOCAL_TIMEOUT)
             try:
                 headers = {'Cookie': 'iris_session=' + server.session, 'X-IRIS-Request': '1',
                            'Content-Type': 'application/json'}

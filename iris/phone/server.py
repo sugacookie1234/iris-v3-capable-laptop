@@ -35,6 +35,9 @@ class PhoneServer(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'IRIS-phone'
+    # Headers and body leave in one write: a separately sent body was sometimes lost on localhost
+    # and the reader hung until its timeout (reproduced with a bare stdlib server, 2026-12-30).
+    wbufsize = 65536
 
     def setup(self):
         super().setup()
@@ -70,7 +73,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Connection', 'close')
         self.end_headers()
         self.close_connection = True
-        try: self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+            self.wfile.flush()
         except (OSError, ConnectionError): pass
 
     def do_GET(self):

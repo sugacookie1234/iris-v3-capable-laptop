@@ -14,6 +14,9 @@ from iris.phone.config import PhoneConfig
 from iris.phone.server import PhoneServer
 
 
+LOCAL_TIMEOUT = 15  # localhost requests; slow under antivirus web filtering, still catches a hang
+
+
 @unittest.skipUnless(RequestValidator is not None, "Optional Twilio SDK is not installed")
 class PhoneServerTests(unittest.TestCase):
     @classmethod
@@ -56,7 +59,7 @@ class PhoneServerTests(unittest.TestCase):
             (origin or self.config.public_url) + path, form)
 
     def request(self, method, path, body=b"", headers=()):
-        connection = HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
+        connection = HTTPConnection("127.0.0.1", self.server.server_port, timeout=LOCAL_TIMEOUT)
         try:
             connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
             connection.putheader("Host", f"127.0.0.1:{self.server.server_port}")

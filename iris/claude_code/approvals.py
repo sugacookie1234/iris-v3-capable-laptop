@@ -24,6 +24,8 @@ class ApprovalBridge:
         bridge = self
 
         class Handler(BaseHTTPRequestHandler):
+            wbufsize = 65536  # headers and body in one write; see iris/desktop/server.py
+
             def log_message(self, *_):
                 pass
 

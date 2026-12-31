@@ -162,6 +162,9 @@ class DesktopServer(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'IRIS/3'
+    # Headers and body leave in one write: a separately sent body was sometimes lost on localhost
+    # and the reader hung until its timeout (reproduced with a bare stdlib server, 2026-12-30).
+    wbufsize = 65536
 
     def setup(self):
         super().setup()
@@ -249,6 +252,7 @@ class Handler(BaseHTTPRequestHandler):
         self._headers(code, kind, len(body), cookie)
         try:
             self.wfile.write(body)
+            self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
 
