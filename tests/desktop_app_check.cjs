@@ -24,7 +24,7 @@ class Element {
 function app({recording=true,desktop=false,nativeWindow=desktop,microphonePermission,standbyPreference,jobs=false,experiences=false,business=false}={}){
   const elements={};
   for(const match of fs.readFileSync(path.join(__dirname,'../web/index.html'),'utf8').matchAll(/id="([^"]+)"/g))elements[match[1]]=new Element(match[1]);
-  const document={body:new Element('body'),events:{},getElementById:id=>elements[id]||null,createElement:()=>new Element(),addEventListener:Element.prototype.addEventListener,emit:Element.prototype.emit};
+  const document={body:new Element('body'),documentElement:{classList:{add(){},remove(){}}},events:{},getElementById:id=>elements[id]||null,createElement:()=>new Element(),addEventListener:Element.prototype.addEventListener,emit:Element.prototype.emit};
   const window={events:{},addEventListener:Element.prototype.addEventListener,emit:Element.prototype.emit};
   const requests=[],timeouts=new Map(),intervals=new Map(),storage=new Map();let nextTimer=1,monitor,input,autoEnd=true,playCalls=0,permissionStops=0;
   if(standbyPreference!==undefined)storage.set('iris.standby',standbyPreference);
@@ -43,10 +43,10 @@ function app({recording=true,desktop=false,nativeWindow=desktop,microphonePermis
     stop(){this.stops++;this.active=false;this.options.onStatus(false,null);}
   }
   class Input {
-    constructor(options){this.options=options;this.active=false;this.starts=[];this.cancels=0;input=this;}
+    constructor(options){this.options=options;this.active=false;this.starts=[];this.cancels=0;this.version=0;input=this;}
     start(duration,device,options){this.active=true;this.starts.push(duration);this.device=device;this.recordOptions=options;this.options.onState('listening');}
     stop(){this.active=false;this.options.onState('idle');}
-    cancel(){this.cancels++;this.stop();}
+    cancel(){this.cancels++;this.version++;this.stop();}  // like the real one: a cancelled recording never delivers
   }
   class Widgets {
     start(){}
@@ -83,6 +83,7 @@ function app({recording=true,desktop=false,nativeWindow=desktop,microphonePermis
     run:code=>vm.runInContext(code,context),
     flush:async()=>{for(let i=0;i<12;i++)await Promise.resolve();},
     heard:async text=>{input.active=false;input.options.onState('idle');await input.options.onText(text);},
+    heardFrom:async(version,text)=>{if(version===input.version){input.active=false;input.options.onState('idle');await input.options.onText(text);}},
     finishSpeech:()=>{voice.paused=true;voice.onended?.();}
   };
 }
@@ -203,9 +204,58 @@ function app({recording=true,desktop=false,nativeWindow=desktop,microphonePermis
   approvalFollow.timeouts.get(approvalFollow.run('followUpTimer')).fn();
   assert.equal(approvalFollow.input.active,true);
   approvalFollow.responses['/api/approval']={pending:{id:'fresh-action',summary:'A new action'}};
+  const cancelsBefore=approvalFollow.input.cancels;
   await approvalFollow.run('pollApproval()');await approvalFollow.flush();
-  assert.equal(approvalFollow.input.active,false,'A new approval cancels automatic follow-up capture');
-  assert.equal(approvalFollow.run('followUpTimer'),null,'Approval requires a deliberate wake');
+  assert.ok(approvalFollow.input.cancels>cancelsBefore,'A new approval drops the recording that was already running');
+  assert.equal(approvalFollow.run('followUpTimer'),null);
+  // Owner, 2026-12-24: IRIS asks aloud, then listens; that recording belongs to this approval only.
+  assert.equal(approvalFollow.input.active,true,'IRIS listens for the answer after asking');
+  assert.equal(approvalFollow.run('recordingApprovalId'),'fresh-action');
+  approvalFollow.responses['/api/approval']={};
+  const answers=()=>approvalFollow.requests.filter(item=>item.url==='/api/approval'&&item.body);
+  await approvalFollow.run('send("yes",{spoken:true,approvalId:"older-action"})');
+  assert.equal(answers().length,0,'A yes meant for another action approves nothing');
+  await approvalFollow.run('send("open Moodle",{spoken:true,approvalId:"older-action"})');
+  assert.equal(answers().length,0,'Other words approve nothing');
+  await approvalFollow.run('send("no",{spoken:true,approvalId:"older-action"})');
+  assert.deepEqual(answers().map(item=>item.body),[{id:'fresh-action',approved:false}],'A no is always taken');
+  const yes=app();await yes.flush();await yes.elements.wake.onclick();
+  yes.responses['/api/approval']={pending:{id:'app-1',summary:'Open Outlook?'}};
+  await yes.run('pollApproval()');await yes.flush();yes.responses['/api/approval']={};
+  await yes.heard('Yes.');
+  assert.deepEqual(yes.requests.filter(item=>item.url==='/api/approval'&&item.body).map(item=>item.body),
+    [{id:'app-1',approved:true}],'A spoken yes to the action on screen approves it');
+
+  // One lost reply must not stop approval prompts for good; a request that acts is never cut off.
+  const lossy=app();await lossy.flush();let limits=[];
+  lossy.responses['/api/approval']=()=>new Promise(()=>{});lossy.run('pollApproval()');await lossy.flush();
+  limits=[...lossy.timeouts.values()].map(item=>item.delay);
+  assert.ok(limits.includes(4000),'The approval poll has a time limit');
+  const chatting=app();await chatting.flush();const known=new Set(chatting.timeouts.keys());
+  chatting.responses['/api/chat']=()=>new Promise(()=>{});chatting.responses['/api/chat/partial']={};
+  chatting.run('api("/api/chat",{text:"open Notepad"})');await chatting.flush();
+  assert.deepEqual([...chatting.timeouts.keys()].filter(id=>!known.has(id)),[],'A request that acts has no cut-off');
+
+  // While IRIS waits for a yes or no: another request is not lost silently, and the reply that the
+  // answer unlocks is spoken (both were broken until 2026-12-30).
+  const waiting=app();await waiting.flush();await waiting.elements.wake.onclick();
+  let finishChat;waiting.responses['/api/chat']=()=>new Promise(resolve=>finishChat=resolve);
+  const spokenTexts=()=>waiting.requests.filter(item=>item.url==='/api/voice').map(item=>item.body.text);
+  const opening=waiting.run('send("open Outlook",{spoken:true})');await waiting.flush();
+  waiting.responses['/api/approval']={pending:{id:'app-2',summary:'Open Outlook.'}};
+  await waiting.run('pollApproval()');await waiting.flush();
+  assert.equal(spokenTexts().at(-1),'Please confirm. Open Outlook. Say yes or no.');
+  assert.equal(waiting.input.active,true);
+  await waiting.heard('What is the weather like?');await waiting.flush();
+  assert.equal(spokenTexts().at(-1),'I still need a yes or no first, sir.');
+  assert.equal(waiting.input.active,true,'IRIS listens again for the answer');
+  assert.equal(waiting.requests.filter(item=>item.url==='/api/approval'&&item.body).length,0);
+  waiting.responses['/api/approval']={};
+  await waiting.heard('yes');
+  assert.deepEqual(waiting.requests.filter(item=>item.url==='/api/approval'&&item.body).at(-1).body,{id:'app-2',approved:true});
+  finishChat({reply:'Opening Outlook, sir.',route:'LOCAL'});await opening;await waiting.flush();
+  assert.equal(spokenTexts().at(-1),'Opening Outlook, sir.','The result of an approved action is spoken');
+  assert.equal(waiting.run('state'),'idle','The orb does not stay on thinking');
 
   const main=app();await main.flush();assert.equal(main.monitor,undefined,'Standby waits for a user activation');
   await main.elements.wake.onclick();assert.equal(main.monitor.active,true);assert.equal(main.elements.wake.hidden,true);
@@ -271,10 +321,10 @@ function app({recording=true,desktop=false,nativeWindow=desktop,microphonePermis
   await main.run('send("approve")');assert.equal(approvalPosts().length,0,'Approval is scoped to a visible pending action');
   main.responses['/api/approval']={pending:{id:'action-a',summary:'Open a test document'}};
   await main.run('pollApproval()');await main.flush();assert.equal(main.elements.approval.open,true);
-  main.run('startListening(true)');
+  assert.equal(main.input.active,true);const recordingA=main.input.version;  // IRIS asked about A and is listening
   main.responses['/api/approval']={pending:{id:'action-b',summary:'A different action'}};
   await main.run('pollApproval()');await main.flush();
-  await main.heard('approve');assert.equal(approvalPosts().length,0,'Delayed recognition for A must not approve B');
+  await main.heardFrom(recordingA,'approve');assert.equal(approvalPosts().length,0,'Delayed recognition for A must not approve B');
   main.run('startListening(true)');await main.heard('approve');
   assert.deepEqual(approvalPosts().at(-1).body,{id:'action-b',approved:true});
 
@@ -460,7 +510,7 @@ function app({recording=true,desktop=false,nativeWindow=desktop,microphonePermis
   background.responses['/api/jobs']={jobs:[]};await background.run('jobAction("delete","test-briefing")');await background.flush();
   assert.equal(background.run('jobs.jobs.length'),0);assert.equal(background.elements.jobsHint.textContent,'');
   background.window.emit('pagehide');await background.flush();
-  assert.equal(background.run('jobs.stopped'),true);assert.equal(background.timeouts.size,0);
+  assert.equal(background.run('jobs.stopped'),true);assert.deepEqual([...background.timeouts.values()].map(item=>item.delay).filter(delay=>delay!==150),[],'Only the last sleep of a finished reply may outlive the page');
   const missingJobs=app();await missingJobs.flush();missingJobs.elements.jobsBtn.onclick();
   assert.match(missingJobs.elements.toast.textContent,/Restart IRIS/);
   const memory=app({jobs:true,experiences:true});await memory.flush();

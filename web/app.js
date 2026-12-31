@@ -28,8 +28,11 @@ function useNativeInput(){
 }
 async function api(path,data,signal){
   const options=data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-IRIS-Request':'1'},body:JSON.stringify(data)};
-  const controller=path==='/api/clap'||path==='/api/jobs'?new AbortController():null;
-  const timeout=controller?setTimeout(()=>controller.abort(),path==='/api/jobs'?5000:2000):null;
+  // A localhost reply is occasionally lost on this laptop. Reads get a time limit so one lost reply
+  // cannot stop a poll for good (approval prompts!). Requests that act are never cut off or repeated.
+  const limit=path==='/api/clap'?2000:path==='/api/jobs'?5000:data!==undefined?0:/^\/api\/(?:approval|chat\/partial|activity)$/.test(path)?4000:30000;
+  const controller=limit?new AbortController():null;
+  const timeout=controller?setTimeout(()=>controller.abort(),limit):null;
   const abort=()=>controller?.abort();
   if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
   if(controller){options.signal=controller.signal;options.keepalive=data?.action==='stop';}
@@ -198,7 +201,8 @@ async function voiceCommand(text,context={}){
   if(pendingId&&!command&&/^(?:no|nope|no thanks|don't|do not|not now|stop)$/.test(simple))command='decline';
   if(command){
     if(command==='approve'||command==='decline'){
-      if(context.spoken&&(!context.approvalId||context.approvalId!==pendingId)){await reply('That confirmation no longer matches the action on screen. Double clap and confirm the current action again.');return true;}
+      // A yes must belong to the action on screen; a no is always safe to take.
+      if(command==='approve'&&context.spoken&&(!context.approvalId||context.approvalId!==pendingId)){await reply('That confirmation no longer matches the action on screen. Double clap and confirm the current action again.');return true;}
       if(pendingId)await answerApproval(command==='approve');else await reply('There is no action waiting for approval.');return true;
     }
     if(command==='mute'){muted=true;stopSpeaking();setState('idle');toast('Replies muted. Double clap and say unmute to restore speech.');return true;}
@@ -206,7 +210,8 @@ async function voiceCommand(text,context={}){
     if(command==='close'){if($('panel').open)$('panel').close();return true;}
     if(command==='pausemic'){pauseMic();return true;}
     if(command==='standby'){cancelFollowUp(true);stopSpeaking();setState(busy?'thinking':'idle');toast('Standing by. Double clap when you need me.');return true;}
-    if(busy){toast(pendingId?'I’m waiting for your approval.':'IRIS is finishing your request.');return true;}
+    if(busy&&pendingId)return false;  // send() says that a yes or no is needed first
+    if(busy){toast('IRIS is finishing your request.');return true;}
     if(command==='time'){const result=await api('/api/chat',{text:'What time is it?',mode:'auto'});await reply(result.reply,result.spoken_reply);return true;}
     if(command==='weather'){
       const data=await widgets.locate();
@@ -243,6 +248,7 @@ async function send(text,context={}){
   try{
     if(recordedInput?.active)recordedInput.cancel();
     if(await voiceCommand(text,context)){context.onAccepted?.();scheduleFollowUp(turn,context);return;}
+    if(busy&&pendingId){toast('Answer yes or no first, then ask again.');if(context.spoken){const asked=pendingId;await speak('I still need a yes or no first, sir.');listenForAnswer(asked);}return;}
     if(busy){toast('IRIS is finishing your request.');return;}
     stopSpeaking();busy=true;ownsRequest=true;$('typeForm').querySelector('button').disabled=true;
     addLine('YOU',text);answer=addLine('IRIS','…');context.onAccepted?.();setState('thinking');
@@ -281,11 +287,14 @@ async function send(text,context={}){
     // Say only what is left; if the final reply differs from what was already said, correct it aloud.
     spokenReply=full.startsWith(said)?(full.slice(said.length).trim()||null):'Correction. '+full;}
   if(myTurn!==speechTurn)spokenReply=null;  // interrupted: say nothing more for this reply
+  if(ownsRequest&&spokenReply===null&&!busy&&state==='thinking')setState('idle');
   if(spokenReply!==null&&!disposed){try{await speak(spokenReply);}catch{toast('Your reply is ready, but audio playback is unavailable.');setState('idle');}}
   if(spokenReply!==null)scheduleFollowUp(turn,context);
 }
 function startListening(timed=false,followUp=false){
-  speechTurn++;  // a new request interrupts any early speech still queued
+  // A new request interrupts any early speech still queued. Answering an approval is not a new
+  // request: the reply it unlocks must still be spoken.
+  if(!pendingId)speechTurn++;
   // Speaking a finished reply is not "busy": pressing Space then interrupts IRIS and listens.
   if(disposed||(busy&&!pendingId&&state!=='speaking'&&state!=='preparing')||listening||micPaused)return;
   if(!recordedInput&&!useNativeInput()){toast('This interface cannot record microphone audio. Update IRIS with setup.bat or try Google Chrome.');return;}
@@ -311,7 +320,7 @@ $('typeForm').addEventListener('submit',async event=>{
   finally{if(typedSubmission===submission)typedSubmission=null;}
 });
 $('wake').onclick=activate;$('muteBtn').onclick=()=>micPaused?activate():pauseMic();
-window.addEventListener('pagehide',()=>{disposed=true;cancelFollowUp();activationVersion++;activating=false;monitor?.stop();stopSpeaking();recordedInput?.cancel();widgets.stop();organization?.stop();jobs?.stop();clearInterval(clockTimer);clearTimeout(approvalTimer);clearTimeout(toastTimer);});
+window.addEventListener('pagehide',()=>{disposed=true;cancelFollowUp();activationVersion++;activating=false;monitor?.stop();stopSpeaking();recordedInput?.cancel();widgets.stop();organization?.stop();jobs?.stop();clearInterval(clockTimer);clearTimeout(approvalTimer);clearTimeout(toastTimer);clearTimeout(calmTimer);});
 function panel(title){panelVersion++;jobPanelView=title==='Jobs'?'list':null;experiencePanelView=title==='Task memory';$('panelTitle').textContent=title;$('panelBody').replaceChildren();if(!$('panel').open)$('panel').showModal();return $('panelBody');}
 function paragraph(parent,text){const p=document.createElement('p');p.textContent=text;parent.append(p);return p;}
 function showProjects(initial){
@@ -449,8 +458,10 @@ function showHelp(){const body=panel('Just ask IRIS');const list=document.create
 }
 $('infoBtn').onclick=showHelp;
 async function resetChat(){try{await api('/api/reset',{});stopSpeaking();logEl.replaceChildren();latestCouncil=null;$('routeLabel').textContent='AUTOMATIC REASONING';if($('panel').open)$('panel').close();await reply('New conversation. Your saved memories and tasks are still here.');}catch(error){toast(error.message);}}
+// Listen for the yes or no once the question has been heard (not if something newer is being said).
+function listenForAnswer(asked){if(pendingId===asked&&activated&&!listening&&!disposed)startListening(true,true);}
 async function pollApproval(){if(disposed)return;try{const data=await api('/api/approval');if(disposed)return;
-  if(data.pending&&data.pending.id!==pendingId){cancelFollowUp(true);pendingId=data.pending.id;$('approvalText').textContent=data.pending.summary;if($('panel').open&&$('panelTitle').textContent!=='Project Assistant')$('panel').close();if(!$('approval').open)$('approval').showModal();const asked=pendingId;speak('Please confirm. '+data.pending.summary+'. Say yes or no.').then(()=>{if(pendingId===asked&&activated&&!listening&&!disposed)startListening(true,true);}).catch(()=>{});}
+  if(data.pending&&data.pending.id!==pendingId){cancelFollowUp(true);pendingId=data.pending.id;$('approvalText').textContent=data.pending.summary;if($('panel').open&&$('panelTitle').textContent!=='Project Assistant')$('panel').close();if(!$('approval').open)$('approval').showModal();const asked=pendingId,said=speak('Please confirm. '+data.pending.summary.replace(/[.\s]+$/,'')+'. Say yes or no.'),mine=speechToken;said.then(()=>{if(mine===speechToken)listenForAnswer(asked);}).catch(()=>{});}
   else if(!data.pending&&pendingId){pendingId=null;$('approval').close();}
 }catch{}finally{if(!disposed)approvalTimer=setTimeout(pollApproval,600);}}
 async function answerApproval(approved){if(!pendingId)return;const id=pendingId;pendingId=null;$('approval').close();recordedInput?.cancel();stopSpeaking();try{await api('/api/approval',{id,approved});setState(busy?'thinking':'idle');}catch(error){toast(error.message);}}

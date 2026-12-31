@@ -229,7 +229,7 @@ class WindowsControls:
             if attempt < 5:
                 self.sleep(.2)
         name = APPS[alias][0]
-        detail = (f'{name} has a visible window.' if visible else
+        detail = (f'{name} is open.' if visible else
                   f'Windows accepted the request to open {name}; I could not verify its window yet.')
         return {'action': 'open_app', 'app': alias, 'name': name, 'detail': detail,
                 'state': 'visible' if visible else 'requested', 'verified': visible}

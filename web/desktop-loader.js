@@ -1,7 +1,7 @@
 'use strict';
 
 // A received resource is not proof that its code initialized in WebView2.
-function loadDesktopScript(doc, source, ready, timers=globalThis) {
+function loadDesktopScript(doc, source, ready, timers=globalThis, limit=10000) {
   if(ready())return Promise.resolve();
   return new Promise((resolve,reject)=>{
     const script=doc.createElement('script');let finished=false,timer,probe;
@@ -15,13 +15,23 @@ function loadDesktopScript(doc, source, ready, timers=globalThis) {
     script.src=source;script.async=false;
     script.onload=()=>ready()?finish():finish(Error('Dependency did not initialize: '+source));
     script.onerror=()=>finish(Error('Dependency could not load: '+source));
-    timer=timers.setTimeout(()=>finish(Error('Dependency timed out: '+source)),10000);
+    timer=timers.setTimeout(()=>finish(Error('Dependency timed out: '+source)),limit);
     probe=timers.setInterval(check,50);
     doc.head.append(script);
   });
 }
 
-async function initializeDesktop(doc,scope,dependencies,load=loadDesktopScript) {
+// A localhost reply is occasionally lost, which left the whole window unusable. Loading the same
+// script again is safe: ready() is checked first, and a late duplicate cannot redeclare its names.
+async function loadWithRetry(doc,source,ready,timers=globalThis) {
+  for(const [suffix,limit] of [['',4000],['?retry=1',4000]]){
+    try{return await loadDesktopScript(doc,source+suffix,ready,timers,limit);}
+    catch(error){if(ready())return;console.warn('IRIS is loading again:',error.message);}
+  }
+  return loadDesktopScript(doc,source+'?retry=2',ready,timers);
+}
+
+async function initializeDesktop(doc,scope,dependencies,load=loadWithRetry) {
   const status=doc.getElementById('desktopStartupText'),retry=doc.getElementById('desktopReload');
   let stopped=false;
   scope.addEventListener('pagehide',()=>{stopped=true;});
@@ -49,7 +59,7 @@ async function initializeDesktop(doc,scope,dependencies,load=loadDesktopScript) 
   }
 }
 
-if(typeof module!=='undefined')module.exports={loadDesktopScript,initializeDesktop};
+if(typeof module!=='undefined')module.exports={loadDesktopScript,loadWithRetry,initializeDesktop};
 if(typeof window!=='undefined'&&document.getElementById('desktopStartup')){
   initializeDesktop(document,window,[
     ['/clap.js',()=>typeof DoubleClapDetector==='function'],

@@ -1,9 +1,10 @@
 """Multi-step desktop tasks, first version: "open Moodle, then my lab report and set volume to 30".
 
 The host splits the owner's own words into steps; model output never chooses a step. Every step must
-be an existing desktop command (open, volume, mute, find), so no new authority appears. IRIS shows
-the plan and asks once before starting; each step still goes through DesktopCommands, so a step
-that is not already approved (a new site, a document, a volume change) asks again as it would alone.
+be an existing desktop command (open, volume, mute, find), so no new authority appears. A plan that
+only opens things starts at once (owner, 2026-12-24: opening needs no approval); any other plan is
+shown and asked about once. Each step still goes through DesktopCommands, so a step that asks on its
+own (a private app, a document, a volume change) asks here too.
 "Stop" or "cancel the current operation" sets a flag that is checked before every step, so nothing
 after it runs. Each step is a receipt in the action history (step outcome only, never the words).
 """
@@ -80,7 +81,8 @@ class DesktopTask:
         if steps is None:
             return None
         plan = "\n".join(f"{n}. {step[0].upper()}{step[1:]}" for n, step in enumerate(steps, 1))
-        if not self._confirm(f"Run these {len(steps)} desktop steps in order?\n{plan}\n"
+        only_opens = all(_REPEAT_VERB.match(step + " ") for step in steps)
+        if not only_opens and not self._confirm(f"Run these {len(steps)} desktop steps in order?\n{plan}\n"
                              "Say stop at any time; steps not yet started will not run."):
             return _answer(f"Plan:\n{plan}\n\nNothing was run.", "Understood, sir. I won't run it.", steps, [])
         self._stop.clear()

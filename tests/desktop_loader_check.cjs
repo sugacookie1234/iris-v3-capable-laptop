@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {loadDesktopScript,initializeDesktop}=require('../web/desktop-loader.js');
+const {loadDesktopScript,loadWithRetry,initializeDesktop}=require('../web/desktop-loader.js');
 
 async function main(){
   let script,ready=false,timeout,probe;
@@ -15,6 +15,15 @@ async function main(){
   script.onerror();await assert.rejects(failed,/could not load/);
   const hung=loadDesktopScript(doc,'/hung.js',()=>ready,timers);
   timeout();await assert.rejects(hung,/timed out/);
+
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));const asked=[];
+  const lossy={createElement:()=>({}),head:{append(item){script=item;asked.push(item.src);}}};
+  ready=false;const lost=loadWithRetry(lossy,'/voice-input.js',()=>ready,timers);
+  timeout();await settle();ready=true;script.onload();await lost;
+  assert.deepEqual(asked,['/voice-input.js','/voice-input.js?retry=1'],'A lost file is requested again');
+  ready=false;asked.length=0;const gone=assert.rejects(loadWithRetry(lossy,'/gone.js',()=>ready,timers),/timed out/);
+  for(let i=0;i<3;i++){timeout();await settle();}
+  await gone;assert.equal(asked.length,3,'It gives up after three attempts');
 
   const elements={desktopStartupText:{},desktopReload:{hidden:true},desktopStartup:{hidden:false}};
   const controls=[{inert:true},{inert:true}],calls=[];let pagehide,reload=0,release;

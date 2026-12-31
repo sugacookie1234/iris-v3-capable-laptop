@@ -99,7 +99,7 @@ class DesktopCommandTests(unittest.TestCase):
         with patch.object(self.app, 'approve', return_value=False) as approve:
             result = self.app.chat('Set volume to forty-five percent')
         self.assertEqual(self.controls.calls, [])
-        self.assertIn('not approved', result['reply'])
+        self.assertIn("I didn't do that", result['reply'])
         self.assertIn('45 percent', approve.call_args.args[0])
         self.assertNotIn('Authority:', approve.call_args.args[0])
 

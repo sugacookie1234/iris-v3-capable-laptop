@@ -26,7 +26,7 @@ class WindowsControlTests(unittest.TestCase):
         self.assertEqual(result['state'], 'visible')
         self.assertTrue(result['verified'])
         self.assertEqual(result['name'], 'Google Chrome')
-        self.assertEqual(result['detail'], 'Google Chrome has a visible window.')
+        self.assertEqual(result['detail'], 'Google Chrome is open.')
         launch.reset_mock()
         for value in ('edge', 'chrome https://example.com', 'chrome.exe', '../calc', '', None, []):
             with self.subTest(value=value), self.assertRaises(ValueError):

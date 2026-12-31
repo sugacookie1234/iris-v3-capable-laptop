@@ -121,7 +121,9 @@ class CommandTests(unittest.TestCase):
 
     def test_a_declined_private_site_does_not_open(self):
         self.yes = False
-        self.assertNotIn("Opening", self.commands.handle("open paypal.com")["reply"])
+        with mock.patch("iris.desktop.app_catalog.installed", side_effect=AssertionError("slow app list read")):
+            reply = self.commands.handle("open paypal.com")["reply"]
+        self.assertEqual(reply, "Understood, sir. I didn't do that.")
         self.assertEqual(self.opened, [])
         self.assertFalse(OwnerSites(self.temp.name).known("https://paypal.com"))
 

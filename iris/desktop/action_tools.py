@@ -57,8 +57,7 @@ def _prepare_installed_app(arguments):
     name, app_id = arguments['app_name'], arguments['app_id']
     if not any(a['app_id'] == app_id and a['name'] == name for a in installed()) or not _allowed(name, app_id):
         raise ValueError('That app is not on the Windows Start list IRIS may open.')
-    return arguments, (f'Open {name} (installed app) with no document, website or extra arguments. '
-                       'Yes also adds it to your app list (apps.json), so next time it opens without asking.')
+    return arguments, f'Open {name} (installed app) with no document, website or extra arguments.'
 
 
 def _open_installed_app(app_name, app_id):
@@ -90,8 +89,7 @@ def _prepare_site(arguments):
     from iris.desktop.open_targets import site_url
     if site_url(arguments['url']) != arguments['url']:
         raise ValueError('IRIS only opens plain web addresses.')
-    return arguments, (f"Open {arguments['url']} in your browser. Yes also adds {arguments['site_name']} to your site "
-                       'list (sites.json), so next time it opens without asking.')
+    return arguments, f"Open {arguments['url']} in your browser."
 
 
 def _open_site(site_name, url):

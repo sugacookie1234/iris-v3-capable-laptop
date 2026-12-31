@@ -44,11 +44,21 @@ class TaskTests(unittest.TestCase):
         return [row for row in self.history.rows() if row["tool"] == STEP_RECEIPT]
 
     def test_plan_is_shown_and_asked_before_anything_runs(self):
-        reply = self.task(confirm=False).run("open Moodle then open Outlook")
+        reply = self.task(confirm=False).run("open Moodle then mute")
         self.assertEqual(self.ran, [])
-        self.assertIn("1. Open Moodle\n2. Open Outlook", self.asked[0])
+        self.assertIn("1. Open Moodle\n2. Mute", self.asked[0])
         self.assertIn("Nothing was run", reply["reply"])
         self.assertEqual(self.receipts(), [])
+
+    def test_a_plan_that_only_opens_things_starts_without_asking(self):
+        self.task(confirm=False).run("open Moodle and then launch Outlook")
+        self.assertEqual(self.ran, ["open Moodle", "launch Outlook"])
+        self.assertEqual(self.asked, [])
+
+    def test_one_step_that_is_not_an_open_brings_the_question_back(self):
+        for text in ("open Moodle then set volume to 30", "open Moodle, then find my essay", "mute then open Moodle"):
+            self.task(confirm=False).run(text)
+        self.assertEqual((self.ran, len(self.asked)), ([], 3))
 
     def test_each_step_runs_in_order_and_is_logged(self):
         reply = self.task().run("open Moodle, then open Outlook")

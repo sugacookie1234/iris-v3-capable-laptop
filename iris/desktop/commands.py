@@ -9,7 +9,7 @@ import re
 from iris.briefing import build_briefing
 from iris.calendar import CalendarSource
 from iris.tools.workspace import list_files
-from iris.tools.models import ResultStatus
+from iris.tools.models import FailureCode, ResultStatus
 
 
 APPS = {'chrome': 'chrome', 'google chrome': 'chrome', 'obsidian': 'obsidian',
@@ -86,6 +86,8 @@ class DesktopCommands:
     def _run(self, name, standing=False, **arguments):
         result = self.actions.run(name, standing=standing, **arguments) if standing else self.actions.run(name, **arguments)
         if result.status != ResultStatus.SUCCESS:
+            if result.failure and result.failure.code == FailureCode.APPROVAL_REJECTED:
+                raise ActionFailure("Understood, sir. I didn't do that.")
             reason = result.failure.message if result.failure else 'The action did not complete.'
             raise ActionFailure(reason)
         return result.value
@@ -195,7 +197,8 @@ class DesktopCommands:
                 if not query or any(c in query for c in '/\\\x00') or query in {'.', '..'}:
                     return self.answer('Give me part of a filename, for example: find files named report.')
                 return self._read('desktop_find_files', lambda: self._find(query))
-            if launch:  # last: any other installed app ("open Spotify"), only when one matches
+            from iris.desktop.open_targets import site_url
+            if launch and not site_url(launch[1]):  # last: any other installed app ("open Spotify"), only when one matches
                 opened = self._installed_app(launch[1])
                 if opened is not None:
                     return opened
