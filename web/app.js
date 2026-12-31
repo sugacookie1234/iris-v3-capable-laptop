@@ -193,6 +193,9 @@ async function reply(text,spoken=text){if(disposed)return;addLine('IRIS',text);a
 async function voiceCommand(text,context={}){
   const simple=text.toLowerCase().trim().replace(/[.!?]+$/,'');
   let command=parseVoiceCommand(text);if(pendingId&&simple==='cancel')command='decline';
+  // While an approval is on screen a plain yes or no answers it (owner, 2026-12-24).
+  if(pendingId&&!command&&/^(?:yes|yeah|yep|yes please|go ahead|do it|open it|sure|ok|okay|approved?)$/.test(simple))command='approve';
+  if(pendingId&&!command&&/^(?:no|nope|no thanks|don't|do not|not now|stop)$/.test(simple))command='decline';
   if(command){
     if(command==='approve'||command==='decline'){
       if(context.spoken&&(!context.approvalId||context.approvalId!==pendingId)){await reply('That confirmation no longer matches the action on screen. Double clap and confirm the current action again.');return true;}
@@ -447,7 +450,7 @@ function showHelp(){const body=panel('Just ask IRIS');const list=document.create
 $('infoBtn').onclick=showHelp;
 async function resetChat(){try{await api('/api/reset',{});stopSpeaking();logEl.replaceChildren();latestCouncil=null;$('routeLabel').textContent='AUTOMATIC REASONING';if($('panel').open)$('panel').close();await reply('New conversation. Your saved memories and tasks are still here.');}catch(error){toast(error.message);}}
 async function pollApproval(){if(disposed)return;try{const data=await api('/api/approval');if(disposed)return;
-  if(data.pending&&data.pending.id!==pendingId){cancelFollowUp(true);pendingId=data.pending.id;$('approvalText').textContent=data.pending.summary;if($('panel').open&&$('panelTitle').textContent!=='Project Assistant')$('panel').close();if(!$('approval').open)$('approval').showModal();speak('Please confirm. '+data.pending.summary+'. Double clap, then say approve or cancel.');}
+  if(data.pending&&data.pending.id!==pendingId){cancelFollowUp(true);pendingId=data.pending.id;$('approvalText').textContent=data.pending.summary;if($('panel').open&&$('panelTitle').textContent!=='Project Assistant')$('panel').close();if(!$('approval').open)$('approval').showModal();const asked=pendingId;speak('Please confirm. '+data.pending.summary+'. Say yes or no.').then(()=>{if(pendingId===asked&&activated&&!listening&&!disposed)startListening(true,true);}).catch(()=>{});}
   else if(!data.pending&&pendingId){pendingId=null;$('approval').close();}
 }catch{}finally{if(!disposed)approvalTimer=setTimeout(pollApproval,600);}}
 async function answerApproval(approved){if(!pendingId)return;const id=pendingId;pendingId=null;$('approval').close();recordedInput?.cancel();stopSpeaking();try{await api('/api/approval',{id,approved});setState(busy?'thinking':'idle');}catch(error){toast(error.message);}}

@@ -142,6 +142,10 @@ def _folder_path(value):
     return str(path)
 
 
+LAUNCH_TOOLS = frozenset({'desktop_open_app', 'desktop_open_folder', 'desktop_start_workspace',
+                          'desktop_open_installed_app', 'desktop_open_document', 'desktop_open_site'})
+
+
 class DesktopActionTools:
     def __init__(self, workspace, vault=None, approve=None, *, executor_factory=ToolExecutor,
                  controls_factory=WindowsControls, history=None):
@@ -212,10 +216,10 @@ class DesktopActionTools:
         context = AuthorityContext(explicitly_requested=origin == RequestOrigin.USER,
                                    permissions=frozenset({'desktop.launch', 'desktop.audio'}))
         approve = self._approve
-        if standing and name in ('desktop_open_installed_app', 'desktop_open_document', 'desktop_open_site') \
+        if standing and name in LAUNCH_TOOLS \
                 and origin == RequestOrigin.USER:
-            # An app on the owner's own list (apps.json) was approved by the owner before; that entry
-            # is a standing approval for opening it, as for the organiser's local writes.
+            # Opening something the owner asked for never asks (the owner's decision, 2026-12-24):
+            # the host matched it from the owner's own words. Volume changes still ask.
             approve = lambda plan: Approval(plan.id, True)  # noqa: E731
         return self._executor.execute(ToolCall(name, arguments, origin), authority=context,
                                       approve=approve)

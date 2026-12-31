@@ -92,10 +92,8 @@ class ReadinessTests(unittest.TestCase):
         actions=DesktopActionTools(self.root,controls_factory=FakeControls,history=self.app.action_history,
             approve=lambda plan:Approval(plan.id,False))
         self.app.desktop_commands._actions=actions
-        denied=self.command('Can you open the calculator app for me?')
-        self.assertNotIn('visible window',denied['reply'])
-        self.assertEqual(self.app.action_history.rows()[0]['approval'],'rejected')
-        actions._approve=lambda plan:Approval(plan.id,True)
+        # Opening an app the owner asked for never asks (owner, 2026-12-24): the approver that would
+        # say no is not consulted, and the receipt records the standing approval.
         opened=self.command('Could you bring up Calculator?')
         self.assertIn('visible window',opened['reply'])
         self.assertEqual(self.app.action_history.rows()[0]['approval'],'approved')

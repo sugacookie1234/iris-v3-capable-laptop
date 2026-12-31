@@ -91,33 +91,30 @@ class CommandTests(unittest.TestCase):
     def say(self, text):
         return self.commands.handle(text)
 
-    def test_first_time_asks_then_remembers(self):
-        reply = self.say("open Spotify")
-        self.assertIn("Opening Spotify", reply["reply"])
-        self.assertEqual(len(self.asked), 1)
-        self.assertIn("adds it to your app list", self.asked[0])
+    def test_opens_without_asking_and_remembers(self):
+        # The owner's decision (2026-12-24): opening what they asked for never asks.
+        self.assertIn("Opening Spotify", self.say("open Spotify")["reply"])
         self.say("open spotify")
-        self.assertEqual(len(self.asked), 1)                          # no second prompt
+        self.assertEqual(self.asked, [])
         self.assertIn("Spotify", self.say("show my apps")["reply"])
 
-    def test_a_no_opens_nothing_and_adds_nothing(self):
+    def test_a_private_app_asks_and_a_no_opens_nothing(self):
         self.answer_yes = False
-        reply = self.say("open Word")
+        with mock.patch("iris.local_config.effective_environment", return_value={"IRIS_PRIVATE_APPS": "word"}):
+            reply = self.say("open Word")
+        self.assertEqual(len(self.asked), 1)
         self.assertNotIn("Opening", reply["reply"])
         self.assertEqual(OwnerApps(self.temp.name).list(), [])
-
     def test_unknown_names_go_to_the_conversation_and_ambiguity_asks(self):
         self.assertIsNone(self.say("open the door to new ideas"))
         self.assertIsNone(self.say("open powershell"))
         self.assertIn("Which one", self.say("open sticky")["reply"])
         self.assertEqual(self.asked, [])
 
-    def test_removal_brings_the_question_back(self):
+    def test_removal_takes_it_off_the_list(self):
         self.say("open Spotify")
         self.say("remove spotify from my apps")
-        self.say("open Spotify")
-        self.assertEqual(len(self.asked), 2)
-
+        self.assertNotIn("Spotify", self.say("show my apps")["reply"])
 
 if __name__ == "__main__":
     unittest.main()

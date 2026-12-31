@@ -51,6 +51,22 @@ def normalize(text):
     return aliases.get(text, text)
 
 
+# Apps and sites that still ask before opening (owner, 2026-12-24): money, passwords and codes,
+# private messages and mail, photos. IRIS_PRIVATE_APPS adds names (comma-separated).
+PRIVATE_WORDS = ('bank', 'banking', 'wallet', 'paypal', 'venmo', 'interac', 'wealthsimple', 'questrade',
+                 'crypto', 'coinbase', 'binance', 'password', 'passwords', '1password', 'bitwarden',
+                 'lastpass', 'keepass', 'dashlane', 'authenticator', 'whatsapp', 'messenger', 'signal',
+                 'telegram', 'messages', 'outlook', 'gmail', 'mail', 'photos', 'gallery', 'onedrive vault')
+
+
+def is_private(name):
+    from iris.local_config import effective_environment
+    extra = [w.strip().lower() for w in str(effective_environment().get('IRIS_PRIVATE_APPS', '')).split(',') if w.strip()]
+    # Joined letters, so "rbcroyalbank.com" and "Gmail" match too; a false match only means one prompt.
+    text = ''.join(re.findall(r'[a-z0-9]+', str(name).lower()))
+    return any(re.sub(r'[^a-z0-9]', '', w) in text for w in (*PRIVATE_WORDS, *extra) if w)
+
+
 class DesktopCommands:
     def __init__(self, config, data_dir, repo_root, actions=None, approve=None, history=None):
         self.config, self.data_dir = config, Path(data_dir)
@@ -199,11 +215,11 @@ class DesktopCommands:
         return self.history.read_completed(name, operation) if self.history is not None else operation()
 
     def _app(self, alias):
-        result = self._run('desktop_open_app', app=alias)
+        result = self._run('desktop_open_app', standing=True, app=alias)
         return self.answer(result['detail'], actions=[result])
 
     def _installed_app(self, spoken):
-        """'open Spotify': the owner's list first (no prompt), then Windows' Start list (asks once).
+        """'open Spotify': the owner's list first (no prompt), then Windows' Start list. Opening never asks (the owner's choice, 2026-12-24).
 
         Returns None when no installed app matches, so ordinary sentences starting with "open"
         still go to the conversation.
@@ -223,15 +239,16 @@ class DesktopCommands:
             if len(found) > 1:
                 names = ', '.join(a['name'] for a in found[:5])
                 return self.answer(f'Which one, sir: {names}?')
-            app, standing = found[0], owner.has(found[0])
+            app, standing = found[0], True  # the owner asked: opening needs no prompt (owner, 2026-12-24)
+        if is_private(app['name']):
+            standing = False  # banking, passwords, messages, photos...: asks first; "yes" by voice works
         result = self._run('desktop_open_installed_app', standing=standing, app_name=app['name'], app_id=app['app_id'])
-        if not standing:
-            owner.add(app)  # only reached after the owner said yes
-        return self.answer(f"Opening {app['name']}, sir." + ('' if standing else
-                           ' It is on your app list now, so next time it opens straight away.'), actions=[result])
+        if not owner.has(app):
+            owner.add(app)  # only reached once it opened: a declined private app is not remembered
+        return self.answer(f"Opening {app['name']}, sir.", actions=[result])
 
     def _open_target(self, spoken):
-        """A website (known, or a plain address: asks the first time) or a document found by name."""
+        """A website (known, or a plain address) or a document found by name."""
         from urllib.parse import urlsplit
         from iris.desktop.open_targets import OwnerSites, find_documents, folders, site_url
         from iris.local_config import effective_environment
@@ -240,10 +257,9 @@ class DesktopCommands:
         site = None if url else sites.match(spoken)
         if url or site:
             name, url = (site['name'], site['url']) if site else (urlsplit(url).hostname, url)
-            standing = sites.known(url)
-            result = self._run('desktop_open_site', standing=standing, site_name=name, url=url)
-            if not standing:
-                sites.add(name, url)  # only reached after the owner said yes
+            result = self._run('desktop_open_site', standing=not is_private(f'{name} {url}'), site_name=name, url=url)
+            if not sites.known(url):
+                sites.add(name, url)  # only once it opened, so "open <name>" works next time
             return self.answer(f'Opening {name}, sir.', actions=[result])
         try:
             documents = find_documents(spoken, folders(dict(effective_environment()), self.vault))
@@ -270,7 +286,7 @@ class DesktopCommands:
                            else f'{name} is not on your app list.')
 
     def _folder(self, path, label):
-        result = self._run('desktop_open_folder', folder='workspace' if label == 'Workspace' else 'vault')
+        result = self._run('desktop_open_folder', standing=True, folder='workspace' if label == 'Workspace' else 'vault')
         return self.answer(f"{label}: {result['detail']}", actions=[result])
 
     def _volume(self, **change):
@@ -281,7 +297,7 @@ class DesktopCommands:
         return self.answer(text)
 
     def _workspace(self):
-        results = self._run('desktop_start_workspace')['actions']
+        results = self._run('desktop_start_workspace', standing=True)['actions']
         lines = [f"{item['component']}: {item['detail']}" for item in results]
         return self.answer('\n'.join(lines), actions=results)
 

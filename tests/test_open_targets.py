@@ -94,13 +94,17 @@ class CommandTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def test_a_new_site_asks_once_then_opens_directly(self):
+    def test_a_new_site_opens_without_asking(self):
+        # The owner's decision (2026-12-24): opening what they asked for never asks.
         self.assertIn("Opening youtube.com", self.commands.handle("open youtube.com")["reply"])
-        self.assertEqual(len(self.asked), 1)
         self.commands.handle("open youtube")
-        self.assertEqual(len(self.asked), 1)
+        self.assertEqual(self.asked, [])
         self.assertEqual([o[0] for o in self.opened], ["site", "site"])
 
+    def test_a_private_site_still_asks(self):
+        self.commands.handle("open rbcroyalbank.com")
+        self.assertEqual(len(self.asked), 1)
+        self.assertEqual([o[0] for o in self.opened], ["site"])
     def test_known_school_site_opens_without_asking(self):
         self.commands.handle("go to Moodle")
         self.assertEqual(self.asked, [])
@@ -115,11 +119,20 @@ class CommandTests(unittest.TestCase):
         self.assertIsNone(self.commands.handle("open the door to new ideas"))
         self.assertEqual(self.opened, [])
 
-    def test_a_declined_site_is_not_remembered(self):
+    def test_a_declined_private_site_does_not_open(self):
         self.yes = False
-        self.assertNotIn("Opening", self.commands.handle("open example.org")["reply"])
-        self.assertFalse(OwnerSites(self.temp.name).known("https://example.org"))
+        self.assertNotIn("Opening", self.commands.handle("open paypal.com")["reply"])
+        self.assertEqual(self.opened, [])
+        self.assertFalse(OwnerSites(self.temp.name).known("https://paypal.com"))
 
+    def test_private_names(self):
+        from iris.desktop.commands import is_private
+        for name in ("RBC Mobile Banking", "Bitwarden", "WhatsApp", "Outlook", "Gmail", "https://www.paypal.com", "Photos"):
+            self.assertTrue(is_private(name), name)
+        for name in ("Spotify", "Notepad", "Moodle", "Visual Studio Code", "youtube.com"):
+            self.assertFalse(is_private(name), name)
+        with mock.patch("iris.local_config.effective_environment", return_value={"IRIS_PRIVATE_APPS": "Discord"}):
+            self.assertTrue(is_private("Discord"))
 
 if __name__ == "__main__":
     unittest.main()
