@@ -60,7 +60,8 @@ def rms_mono(block: Any) -> float:
 @contextmanager
 def _level_stream(audio: Any, device: int, cancel: threading.Event,
                   rms: Callable[[Any], float], clock: Callable[[], float],
-                  tap: Callable[[], Callable[[Any], None] | None] = lambda: None):
+                  tap: Callable[[], Callable[[Any], None] | None] = lambda: None,
+                  wake: Any = None):
     """Keep at most four levels, never raw audio, across the callback boundary.
 
     ``tap`` returns a receiver only while the owner has explicitly started one spoken
@@ -72,6 +73,8 @@ def _level_stream(audio: Any, device: int, cancel: threading.Event,
     def callback(data, _frames, _timing, status):
         if cancel.is_set():
             return
+        if wake is not None:
+            wake.feed(data)  # scored in its own thread; audio stays in memory
         receiver = tap()
         if receiver is not None:
             try:
@@ -226,12 +229,13 @@ class NativeClapListener:
     def __init__(self, *, audio_backend=None, environment: Mapping[str, str] | None = None,
                  clock: Callable[[], float] = time.monotonic,
                  rms: Callable[[Any], float] = rms_mono, lease_s: float = LEASE_S,
-                 block_timeout_s: float = NO_BLOCK_TIMEOUT_S):
+                 block_timeout_s: float = NO_BLOCK_TIMEOUT_S, wake_factory: Callable[[], Any] | None = None):
         if any(not math.isfinite(value) or value <= 0
                for value in (lease_s, block_timeout_s)):
             raise ValueError("Microphone timeouts must be finite and positive.")
         self._audio = audio_backend
         self._environment = os.environ if environment is None else environment
+        self._wake_default = environment is None  # the app itself; tests opt in with IRIS_WAKE_WORD_DATA
         self._clock, self._rms, self._lease_s = clock, rms, lease_s
         self._block_timeout_s = block_timeout_s
         self._lock = threading.Lock()
@@ -250,6 +254,7 @@ class NativeClapListener:
         self._error: str | None = None
         self._device: str | None = None
         self._audio_tap: Callable[[Any], None] | None = None
+        self._wake_factory = wake_factory  # tests supply a fake wake-word listener
 
     def capturing(self) -> str | None:
         """The device name while the standby stream is open, else None."""
@@ -363,8 +368,29 @@ class NativeClapListener:
             if worker is not threading.current_thread():
                 worker.join(timeout=max(0.0, deadline - time.monotonic()))
 
+    def _wake_word(self):
+        """The "Hey Jarvis" listener when its verified models are present (IRIS_WAKE_WORD=off disables)."""
+        try:
+            if self._wake_factory is not None:
+                return self._wake_factory()
+            from pathlib import Path
+            from iris.voice import wake_word
+            settings = self._environment
+            if self._wake_default:
+                from iris.local_config import effective_environment
+                settings = effective_environment()  # IRIS_WAKE_WORD=off may live in the encrypted config
+            elif "IRIS_WAKE_WORD_DATA" not in settings:
+                return None
+            data_dir = settings.get("IRIS_WAKE_WORD_DATA") or Path(__file__).resolve().parents[2] / ".local"
+            if not wake_word.enabled(settings, data_dir):
+                return None
+            return wake_word.WakeWordListener(wake_word.Scorer(wake_word.model_dir(data_dir)), SAMPLE_RATE)
+        except Exception:
+            return None  # no wake word; the double clap still works
+
     def _run(self, generation: int, cancel: threading.Event) -> None:
         acquired = False
+        wake = None
         try:
             while self._alive(generation, cancel):
                 if self._capture_lock.acquire(timeout=BLOCK_MS / 1000):
@@ -384,10 +410,11 @@ class NativeClapListener:
             # noise-suppressed microphone the 0.012 floor alone let syllables, taps and
             # clicks count as claps.
             detector = DoubleClapDetector(max_spike_s=_max_spike_s(self._environment))
+            wake = self._wake_word()
             reset_epoch = -1
             last_trigger_at = -math.inf
             with _level_stream(audio, device, cancel, self._rms, self._clock,
-                               tap=lambda: self._audio_tap) as levels:
+                               tap=lambda: self._audio_tap, wake=wake) as levels:
                 with self._lock:
                     if generation != self._generation or cancel.is_set():
                         return
@@ -411,11 +438,16 @@ class NativeClapListener:
                                 self._awaiting_busy or level is None):
                             detector.reset()
                             reset_epoch = self._reset_epoch
+                        if wake is not None:
+                            wake.pause(bool(self._busy or self._awaiting_busy))
                         if (self._busy or self._awaiting_busy or level is None or
                                 captured_at < self._accept_after or
                                 captured_at - last_trigger_at < detector.cooldown_s):
                             continue
-                        if detector.feed_rms(level, captured_at):
+                        fired = detector.feed_rms(level, captured_at)
+                        if wake is not None and wake.pop_fired():
+                            fired = True  # "Hey Jarvis" counts exactly like a double clap
+                        if fired:
                             self._sequence += 1
                             last_trigger_at = captured_at
                             self._awaiting_busy = True
@@ -434,6 +466,8 @@ class NativeClapListener:
                 if generation == self._generation and not cancel.is_set():
                     self._error = error
         finally:
+            if wake is not None:
+                wake.close()
             if acquired:
                 self._capture_lock.release()
             with self._lock:

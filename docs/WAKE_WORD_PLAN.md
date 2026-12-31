@@ -45,3 +45,8 @@ Space/Escape as the interrupt.
 
 Synthetic audio clips (the phrase spoken by Windows' offline voice, background noise, IRIS's own
 voice) for: wake fires, no false wake on noise or on IRIS speaking, off switch, CPU while listening.
+
+## Status (2026-12-24)
+
+Built: the owner approved the download and the phrase "Hey Jarvis". See the tracker entry "Wake word 'Hey Jarvis'". A custom "Hey IRIS" model is still possible later.
+
