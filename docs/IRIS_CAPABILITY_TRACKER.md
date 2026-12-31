@@ -925,11 +925,30 @@ Update 2026-12-22 22:46: the pip self-update was retried with IRIS and its tools
 - Tests: `tests/test_mcp_server.py` (no flag after IRIS's own task list; flag after a free-text read; flag lapses after 10 minutes).
 - Not tested live through Claude Code.
 
+### 2026-12-30 Live test of the real window, and what it found (Claude)
+
+`scripts/test_window.py` (launch entry `iris-test`) runs the real server, page and free model with a throwaway data folder, no Fish credits, and no calendar, mail or school connections. Opening apps is real. Speech was recorded as text, not played; no microphone was used.
+
+Found and fixed:
+
+- "Open calculator and then open Notepad" still asked first. A plan that only opens things now starts at once; private apps and volume changes inside a plan still ask.
+- After a spoken yes or no, the result was never spoken and the orb stayed on "thinking".
+- Another request made while a yes or no was pending was dropped with only a small on-screen notice. IRIS now says it needs the answer first and listens again.
+- A spoken no was refused if it was not tied to the current prompt. A no is now always taken; a yes must still belong to the action on screen.
+- Prompts for private sites claimed they would not ask next time (they do). Declining said "This execution was not explicitly approved."; now "Understood, sir. I didn't do that."
+- Opening a web address read the Windows app list first (4.7 s, once per start). The prompt for a private site went from 6.7 s to 0.8 s.
+- `tests/desktop_app_check.cjs` had been failing unnoticed because nothing ran it. `tests/test_page_checks.py` now runs every page check with the Python suite.
+
+Seen working live: chat (0.7 to 1.5 s once warm), a new question and Space both cut off speech, opening Notepad without a prompt, the private-site prompt with a no, and "What do I have today?".
+Not tried live: a spoken yes with a real microphone, "Hey Jarvis", Fish speech, a multi-step plan after the fix, stopping a plan part-way.
+First message after a start: the memory-search model loaded on first use. `warm_up()` in `iris/desktop/app.py` now loads it in the background with the app list. First reply, two runs each: 9.9 and 7.3 s without, 2.6 and 3.5 s once loaded; later replies about 0.6 s. Loading takes 6 to 12 s with little free memory, so a message sent straight after opening still waits for it.
+
 ### 2026-12-30 Lost localhost replies: cause found and fixed (Claude)
 
 - Symptom: about one timing test per full run failed with a timeout; `test_phone_server` failed about 1 run in 13 even alone. The reply headers arrived, the body never did, and the connection stayed open.
-- Cause, proven without IRIS code: with a bare Python standard-library server on this laptop, replies sent as two writes (headers, then body) stalled 37 times in 8,000; the same replies sent as one write stalled 0 times in 8,000. Something on the laptop drops the second packet. Avast's web filtering is suspected, not proven, and was not changed.
+- Cause, proven without IRIS code: with a bare Python standard-library server on this laptop, replies sent as two writes (headers, then body) stalled 37 times in 8,000; the same replies sent as one write stalled 0 times in 8,000. A second run over five body sizes (17 bytes to 60 KB): 178 of 12,500 against 2 of 12,500. So one write removes nearly all of it, not all. Something on the laptop drops the second packet. Avast's web filtering is suspected, not proven, and was not changed.
 - Fix: all five local servers (`iris/desktop/server.py`, `iris/ui.py`, `iris/phone/server.py`, `iris/call/service.py`, `iris/claude_code/approvals.py`) buffer the reply and send it in one write. This also removes occasional frozen requests in the real window. Streamed speech still flushes every chunk.
+- Second line of defence, after a live page load lost one file: the loader requests a lost script again (three attempts), and read-only polls have a time limit. Before this, one lost reply stopped the approval poll until a reload. Requests that act are never cut off or repeated, so a lost chat reply can still leave one request hanging.
 - Client timeouts in 11 test files are now `LOCAL_TIMEOUT = 15`, for a busy laptop. Tests that check timeouts themselves are unchanged.
 - Checked: `test_phone_server` 0 failures in 60 runs.
 
