@@ -917,3 +917,38 @@ Update 2026-12-22 22:46: the pip self-update was retried with IRIS and its tools
 - Tests: `tests/test_desktop_task.py` (8): splitting, shared verbs, chat and mixed requests rejected, nothing runs when declined, order and receipts, stop mid-task, stop from another thread, failed/declined steps reported without native text. Full suite 1753 OK.
 - Not tested: live in the window (owner asked to test later). The step already running finishes before stop takes effect. Success is read from each command's reply text.
 - Next: model-proposed plans shown for approval; undo for opened windows; UI checklist of steps.
+
+### 2026-12-24 MCP: changes after a free-text read are flagged (Claude)
+
+- Capability: security (R-02 prompt injection). Code: `iris/mcp_server.py` (`FREE_TEXT_TOOLS`, `FREE_TEXT_WINDOW`).
+- Every MCP change already needs the owner's explicit yes in the IRIS window. A hard block after any read would also stop legitimate "read my tasks, then complete one". Instead, for 10 minutes after a notes, document or job-ad read (text someone else could have written), the approval starts with "Caution: this change follows a read of your notes or documents; approve only if you asked for it."
+- Tests: `tests/test_mcp_server.py` (no flag after IRIS's own task list; flag after a free-text read; flag lapses after 10 minutes).
+- Not tested live through Claude Code.
+
+### 2026-12-30 Lost localhost replies: cause found and fixed (Claude)
+
+- Symptom: about one timing test per full run failed with a timeout; `test_phone_server` failed about 1 run in 13 even alone. The reply headers arrived, the body never did, and the connection stayed open.
+- Cause, proven without IRIS code: with a bare Python standard-library server on this laptop, replies sent as two writes (headers, then body) stalled 37 times in 8,000; the same replies sent as one write stalled 0 times in 8,000. Something on the laptop drops the second packet. Avast's web filtering is suspected, not proven, and was not changed.
+- Fix: all five local servers (`iris/desktop/server.py`, `iris/ui.py`, `iris/phone/server.py`, `iris/call/service.py`, `iris/claude_code/approvals.py`) buffer the reply and send it in one write. This also removes occasional frozen requests in the real window. Streamed speech still flushes every chunk.
+- Client timeouts in 11 test files are now `LOCAL_TIMEOUT = 15`, for a busy laptop. Tests that check timeouts themselves are unchanged.
+- Checked: `test_phone_server` 0 failures in 60 runs.
+
+### 2026-12-24 "What do I have today?" through the daily briefing (Claude)
+
+- Code: `iris/brain/engine.py` (`MY_DAY`, `OTHER_DAY`). One-part "what do I have today / what's my day like" questions read the daily briefing (events and what is due) directly instead of the model picking three reads first. The answer is final, so its first sentence can be spoken early. Other days and multi-part questions are unchanged.
+- Live (synthetic benchmark data, free model): first sentence 1.26 s, was 3.11 s; full reply 4.1 s.
+- Tests: `tests/test_agent_loop.py` (routing patterns). Not heard in the running app.
+
+### 2026-12-24 Opening apps never asks; private ones ask and accept "yes" by voice (Claude)
+
+- Owner's decision in chat: "no point in giving commands to open apps if its gna ask me to approve ... js let iris open it", then "for apps that r like private ... require approval but it can be approved by voice".
+- Code: `iris/desktop/action_tools.py` (`LAUNCH_TOOLS`), `iris/desktop/commands.py` (`PRIVATE_WORDS`, `is_private`, `IRIS_PRIVATE_APPS`), `web/app.js` (yes/no answers an on-screen approval; IRIS listens right after asking).
+- Opening an app, site, document, folder or the workspace that the owner asked for runs at once (the receipt records the standing approval). Banking, payments, crypto, password managers, authenticators, messaging, mail (Outlook, Gmail) and photos still ask; "yes", "go ahead", "do it" or "no" by voice answers. Volume changes still ask. Model-proposed launches are not covered (origin must be the owner).
+- Tests: `tests/test_open_targets.py`, `tests/test_app_launch.py`, `tests/test_m69_readiness.py`. Not tried live.
+
+### 2026-12-24 Wake word "Hey Jarvis" (Claude)
+
+- Owner approved the download in chat ("i approve all 4"). Files: openWakeWord v0.5.1 release (Apache-2.0) `melspectrogram.onnx` (1.09 MB), `embedding_model.onnx` (1.33 MB), `hey_jarvis_v0.1.onnx` (1.27 MB) in `.local/wakeword/` (git-ignored), SHA-256 pinned in `iris/voice/wake_word.py`; files with other contents never load. No pip package: it would have pulled in scipy and scikit-learn; the three models run on the onnxruntime IRIS already has.
+- Code: `iris/voice/wake_word.py` (scorer, 44.1 to 16 kHz resampling, own thread, about one second of audio in memory only), `iris/desktop/clap_listener.py` (same microphone stream; a detection counts exactly like a double clap; paused while IRIS is busy or speaking). On when the verified models are present; `IRIS_WAKE_WORD=off` disables. Works while double-clap standby is on.
+- Checked: Windows offline voice "Hey Jarvis" scores 0.998; "Hey there, what is the weather like today?" 0.001; "Iris, open Moodle please" 0.000.
+- Tests: `tests/test_wake_word.py` (hand-off, paused while busy, close, verified-files switch, real models on synthetic speech). Not yet tried with the owner's voice and microphone; false wakes per hour not yet measured.

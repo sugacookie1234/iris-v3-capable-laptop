@@ -25,3 +25,7 @@ SSLKEYLOGFILE left alone.
 Unfinished on disk at 21:10 ET (not committed until the suite passes): raised test timeouts in 11
 test files; `MY_DAY`/`OTHER_DAY` briefing route in `iris/brain/engine.py` and its test; tracker
 entries for both.
+
+## Stopped at the usage limit (24 Dec, late)
+
+Saved on disk, NOT committed (a full suite run was in progress): test timeouts (11 files), 'what do I have today?' briefing route, opening without approval plus private apps and voice yes/no, wake word 'Hey Jarvis' (models in .local/wakeword, verified). Next: run the full suite; if clean, commit each piece separately, push, merge phase1/agent-loop into main (owner approved 24 Dec), restart IRIS and try it live. Windows location: account allowed; device-wide switch needs admin (Settings > Privacy > Location > Change).
