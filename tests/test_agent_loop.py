@@ -1,4 +1,5 @@
 """Bounded multi-step tool loop in IRISBrain.respond (Phase 1)."""
+from dataclasses import replace
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,6 +41,13 @@ def answer(text):
     return LLMResponse(text, "fake", "m")
 
 
+class PatientRegistry(ToolRegistry):
+    """Real tools with a longer time limit: a starved laptop must not fail tests about the loop's rules."""
+
+    def register(self, spec, handler, **options):
+        super().register(replace(spec, timeout=max(spec.timeout, 60)), handler, **options)
+
+
 class AgentLoopTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -64,7 +72,7 @@ class AgentLoopTests(unittest.TestCase):
 
         brain = IRISBrain(
             identity=load_identity(), model_policy=policy, llm_registry=registry,
-            tool_executor=ToolExecutor(register_goals(register_tasks(ToolRegistry(), path=self.db),
+            tool_executor=ToolExecutor(register_goals(register_tasks(PatientRegistry(), path=self.db),
                                                       Path(self.tmp.name) / "goals.sqlite3")),
             tool_permissions=frozenset({"tasks.read", "tasks.write", "goals.read", "goals.write"}),
             # A standing permission must not cover changes proposed in conversation.

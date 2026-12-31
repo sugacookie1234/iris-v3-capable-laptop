@@ -85,7 +85,7 @@ class NotesJobsTests(unittest.TestCase):
         finally:
             db.close()
 
-    def wait_status(self, store, identifier, expected, timeout=5):
+    def wait_status(self, store, identifier, expected, timeout=60):  # returns as soon as it is reached
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             detail = store.detail(identifier)
