@@ -100,6 +100,13 @@ class AgentLoopTests(unittest.TestCase):
         self.assertEqual(len(provider.requests), 1)
         self.assertFalse(provider.requests[0].tools)
 
+    def test_my_day_question_routes_only_today(self):
+        from iris.brain.engine import MY_DAY, OTHER_DAY
+        for text in ("What do I have today?", "What's my day look like?", "How does my day look?"):
+            self.assertTrue(MY_DAY.search(text) and not OTHER_DAY.search(text), text)
+        self.assertTrue(OTHER_DAY.search("What's my day like tomorrow?"))
+        self.assertIsNone(MY_DAY.search("What do I have to do with the car?"))
+
     def test_multi_part_direct_read_keeps_read_only_tools(self):
         brain, provider = self.brain([answer("The car first, sir.")])
         brain.respond("Do I have anything to do with the car, and which should come first?")

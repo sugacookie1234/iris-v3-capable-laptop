@@ -65,6 +65,13 @@ MAX_TOOL_CALLS = 8
 # A question with more than one part may need a second lookup after the first direct read.
 MULTI_PART = re.compile(r"\b(?:and|also|then|plus|or|which|first|prioriti[sz]e|should|compare|before|after)\b"
                         r"|[,;]|\?.*\S.*\?", re.I)
+# "What do I have today?", "What's my day like?", "How does my day look?": events and what is due.
+MY_DAY = re.compile(r"\b(?:what (?:do|have) i (?:got|have)(?: on| going on)? today|what do i have(?: on)? today"
+                    r"|what(?:'s| is| does) my day(?: look)?(?: like)?|how does my day look|how's my day looking"
+                    r"|what's (?:on )?(?:my )?(?:plate|agenda) (?:for )?today)\b", re.I)
+# The briefing covers today only: another day goes to the calendar or the model.
+OTHER_DAY = re.compile(r"\b(?:tomorrow|yesterday|week|weekend|next|monday|tuesday|wednesday|thursday|friday|"
+                       r"saturday|sunday)\b", re.I)
 NAMED_PLACE = re.compile(r"\b(?:in|at|for|near)\s+([A-Z][A-Za-zÀ-ÿ'.-]+(?:\s+[A-Z][A-Za-zÀ-ÿ'.-]+){0,2})")
 NOT_PLACES = {"the", "today", "tomorrow", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday",
               "saturday", "sunday", "january", "february", "march", "april", "may", "june", "july", "august",
@@ -491,6 +498,13 @@ class IRISBrain:
             # sometimes asked back instead of looking (super, 2026-12-22), and a keyword search for
             # "car" would miss "Book garage for winter tyres".
             direct_read_call = ToolCall("tasks_list", {}, RequestOrigin.USER)
+        if (direct_read_call is None and open_reads and not CHANGE_REQUEST.search(text)
+                and MY_DAY.search(text) and not MULTI_PART.search(text) and not OTHER_DAY.search(text)
+                and "daily_briefing" in {spec.name for spec in self._tool_executor.specifications()
+                                         if set(spec.required_permissions) <= self._tool_permissions}):
+            # "What do I have today?": events and what is due. The model spent ~2 s choosing three
+            # reads first (2026-12-24); the briefing holds both, and the answer can be spoken early.
+            direct_read_call = ToolCall("daily_briefing", {}, RequestOrigin.USER)
         from iris.weather import is_weather_request
         if (open_reads and not CHANGE_REQUEST.search(text) and is_weather_request(text)
                 and (direct_read_call is None or direct_read_call.name == "calendar_list")
