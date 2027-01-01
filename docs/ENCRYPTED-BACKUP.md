@@ -19,7 +19,8 @@ not prove other processes stopped. Do not take multi-store snapshots while IRIS 
 
 Included when present: memory.sqlite3 (including Business and Task memory tables),
 tasks.sqlite3, goals.sqlite3, organizer.sqlite3, action_history.sqlite3,
-jobs.sqlite3 and projects.sqlite3. Entire database tables/review decisions are retained. Only these seven
+jobs.sqlite3, projects.sqlite3, conversation_journal.sqlite3, reminders.sqlite3 and
+monitors.sqlite3 (email watches). Entire database tables/review decisions are retained. Only these ten
 fixed filenames are accepted. Config/credentials, usage ledgers, session tokens,
 external Obsidian files, managed note files and temporary caches are excluded.
 This is a database backup foundation, NOT a complete vault/files/settings backup.

@@ -1,5 +1,6 @@
 """Disposable encrypted portability tests; no owner stores or network providers."""
 import base64
+import hashlib
 from contextlib import closing
 import json
 from pathlib import Path
@@ -49,7 +50,7 @@ class ProjectBackupTests(unittest.TestCase):
         self.create()
         manifest = self.manifest()
         with closing(sqlite3.connect(':memory:')) as db:
-            db.deserialize(base64.b64decode(manifest['stores']['projects.sqlite3']))
+            db.deserialize(base64.b64decode(manifest['stores']['projects.sqlite3']['data']))
             raw = db.execute('SELECT payload FROM projects').fetchone()[0]
             self.assertEqual(json.loads(raw),self.project)
         original_write = Path.write_bytes
@@ -108,12 +109,18 @@ class ProjectBackupTests(unittest.TestCase):
 
     def test_strict_manifest_compatibility(self):
         self.create(); valid=self.manifest()
-        for invalid in (dict(valid,version=2),dict(valid,unexpected=True),{'version':1,'stores':{'other.sqlite3':'AA=='}}):
+        data=valid['stores']['projects.sqlite3']
+        for invalid in (dict(valid,version=3),dict(valid,version=1),dict(valid,unexpected=True),
+                        dict(valid,stores={'projects.sqlite3':dict(data,sha256='0'*64)}),
+                        dict(valid,stores={'projects.sqlite3':dict(data,schema=2)}),
+                        dict(valid,stores={'projects.sqlite3':data['data']}),{'version':1,'stores':{'other.sqlite3':'AA=='}}):
             self.write_manifest(invalid)
             with self.assertRaises(backup.BackupError): self.restore()
             self.assertFalse(self.target.exists())
-        self.write_manifest(valid)
+        self.write_manifest({'version':1,'stores':{'projects.sqlite3':data['data']}})  # an archive made before version 2
         self.restore()
+        restored = ProjectContinuity(self.target/'projects.sqlite3',codec=(self.b.encrypt,self.b.decrypt))
+        self.assertEqual(restored.get(self.project['id']),self.project)
 
     def test_corrupt_and_oversized_source(self):
         with patch('iris.backup.MAX_BYTES',1):
@@ -163,9 +170,10 @@ class ProjectBackupTests(unittest.TestCase):
         for malformed in (dict(self.project,version=99),dict(self.project,export='configured_reasoning')):
             manifest=json.loads(json.dumps(original))
             with closing(sqlite3.connect(':memory:')) as db:
-                db.deserialize(base64.b64decode(manifest['stores']['projects.sqlite3']))
+                db.deserialize(base64.b64decode(manifest['stores']['projects.sqlite3']['data']))
                 db.execute('UPDATE projects SET payload=?',(json.dumps(malformed).encode(),)); db.commit()
-                manifest['stores']['projects.sqlite3']=base64.b64encode(db.serialize()).decode()
+                raw=db.serialize()  # a matching checksum: only the record itself is malformed
+                manifest['stores']['projects.sqlite3'].update(data=base64.b64encode(raw).decode(),sha256=hashlib.sha256(raw).hexdigest())
             self.write_manifest(manifest)
             with self.assertRaises(backup.BackupError): self.restore()
             self.assertFalse(self.target.exists())
@@ -224,6 +232,9 @@ class PortableWorkflowTests(unittest.TestCase):
         project=app._projects.get(fixture.project['id'])
         app.close()
         archive=app.data_dir.parent/'portable.iris'; target=app.data_dir.parent/'restored'
+        from iris.desktop.secrets import unprotect
+        key=app.data_dir/'conversation_journal.key'  # sealed by the real account; hand it to simulated account A
+        key.write_bytes(fixture.codec[0](unprotect(key.read_bytes())))
         cipher=Fernet(Fernet.generate_key()); account_b=Fernet(Fernet.generate_key())
         with patch('iris.backup._cipher',return_value=cipher):
             with patch('iris.desktop.secrets.unprotect',side_effect=fixture.codec[1]):
