@@ -110,6 +110,19 @@ class Journal:
         self._compact()
         return count
 
+    def forget_about(self, fact: str) -> int:
+        """Delete exchanges that state a fact the owner asked IRIS to forget (every telling word of it appears)."""
+        words = {w for w in re.findall(r"[^\W_]{3,}", str(fact or "").lower()) if w not in _STOP}
+        if not words:
+            return 0
+        with closing(self._db()) as db, db:
+            gone = [(rowid,) for rowid, owner, iris in db.execute("SELECT rowid, owner, iris FROM exchanges").fetchall()
+                    if words <= set(re.findall(r"[^\W_]{3,}", (self._open(owner) + " " + self._open(iris)).lower()))]
+            db.executemany("DELETE FROM exchanges WHERE rowid = ?", gone)
+        if gone:
+            self._compact()
+        return len(gone)
+
     def _rows(self, since: datetime, until: datetime | None = None):
         with closing(self._db()) as db:
             query = "SELECT at, session, owner, iris FROM exchanges WHERE at >= ?"

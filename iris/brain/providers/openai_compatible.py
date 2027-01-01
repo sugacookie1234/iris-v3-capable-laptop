@@ -117,7 +117,7 @@ class OpenAICompatibleProvider:
         try:
             if self._usage is None:
                 self._usage = default_usage()
-            with self._usage.reserve('diagnostic'):
+            with self._usage.reserve('diagnostic', 'free'):  # lists models; no tokens are generated
                 return self._healthcheck()
         except (ProviderLimitError, OSError, ValueError):
             return False
@@ -146,9 +146,13 @@ class OpenAICompatibleProvider:
             from iris.usage import default_usage
             self._usage = default_usage()
         from iris.usage import ProviderLimitError
+        from iris.spending import FREE, METERED, model_cost
+        # Web search is charged by OpenRouter even with a free model.
+        cost = METERED if request.web_search else model_cost(
+            self._base_url, request.model, getattr(self._usage, 'free_hosts', ()))
         for attempt in range(2):
             try:
-                with self._usage.reserve('research' if request.web_search else 'model'):
+                with self._usage.reserve('research' if request.web_search else 'model', cost):
                     # A retry lets the model think: with reasoning off it sometimes returns nothing
                     # for the same request again (seen on super, 2026-12-22).
                     return self._generate(request, allow_reasoning=bool(attempt))
@@ -157,7 +161,8 @@ class OpenAICompatibleProvider:
             except OpenAICompatibleError as exc:
                 # Free models occasionally return an empty message (no text, no tool call). Nothing
                 # was shown or done, so one immediate retry is safe; other errors are not retried.
-                if attempt or "contained no text content" not in str(exc):
+                # Paid requests are never repeated automatically: a failed one may still be charged.
+                if attempt or cost != FREE or "contained no text content" not in str(exc):
                     raise
 
     def _generate(self, request: LLMRequest, allow_reasoning: bool = False) -> LLMResponse:
@@ -237,6 +242,12 @@ class OpenAICompatibleProvider:
 
         except HTTPError as exc:
             detail = self._read_http_error(exc)
+            if exc.code == 402:
+                raise self._error("The AI provider wants credit for this request (HTTP 402). I haven't bought any or "
+                                  "switched to a paid model.") from exc
+            if exc.code == 404 and str(request.model).endswith(":free"):
+                raise self._error(f"The free model {request.model} is not available at the moment (HTTP 404). "
+                                  "I haven't switched to a paid one.") from exc
             raise self._error(
                 f"{self.name} returned HTTP {exc.code}: {detail}"
             ) from exc

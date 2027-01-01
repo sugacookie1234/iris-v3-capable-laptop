@@ -58,7 +58,7 @@ class BenchmarkAdmissionTests(unittest.TestCase):
     def test_incomplete_reservation_blocks_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             run=DurableRun(directory,self.policy())
-            with run.usage.reserve('model'):
+            with run.usage.reserve('model','free'):
                 with self.assertRaises(ValueError):DurableRun(directory,self.policy())
 
     def test_provider_failure_stops_future_calls_and_restart(self):

@@ -16,7 +16,7 @@ def _public_id(value):
                      and '://' not in value and not contains_secret(value)) else 'configured'
 
 
-def build_capabilities(config, settings, desktop_specs=(), brain_specs=(), permissions=(), workflows=(), *, briefing_specs=()):
+def build_capabilities(config, settings, desktop_specs=(), brain_specs=(), permissions=(), workflows=(), *, briefing_specs=(), live=None):
     tools = []
     for source, specs, granted in (
         ('desktop', desktop_specs, {'desktop.launch', 'desktop.audio'}),
@@ -65,7 +65,7 @@ def build_capabilities(config, settings, desktop_specs=(), brain_specs=(), permi
         'background_notes_jobs': 'configured' if config.obsidian_vault or config.obsidian_root else 'vault_required',
         'business_workspace': 'local_supplied_evidence_only',
     }
-    return {'version': 1, 'tools': tools, 'models': models, 'services': services,
+    return {'version': 1, 'live': dict(live or {}), 'tools': tools, 'models': models, 'services': services,
         'local_commands': ['daily briefing', 'find files named …', 'what have you done today',
                            'show action history', 'clear action history', 'what can you do',
                            'check obsidian', 'search my notes for …', 'read note …', 'read next page',
@@ -82,31 +82,195 @@ def build_capabilities(config, settings, desktop_specs=(), brain_specs=(), permi
             'Reading this inventory grants no permissions.']}
 
 
-def capability_reply(inventory):
-    services = inventory['services']
-    names = {tool['name'] for tool in inventory['tools'] if tool['permissions_granted']}
-    lines = ['Here is what this desktop build supports:']
-    if 'desktop_open_app' in names:
-        lines.append('• Open Chrome, Obsidian, Notepad, Calculator or File Explorer after approval; installation is checked when used.')
-    if 'desktop_start_workspace' in names:
-        lines.append('• “Start my workspace”: Chrome, Obsidian and your workspace folder, with one approval and separate results.')
-    if 'desktop_volume_read' in names:
-        lines.append('• Read system volume; changing it requires approval and a readback.')
-    lines.append('• Find files by name, give a daily briefing, and show local action history.')
-    lines.append('• Business: save local product comparisons and cost scenarios from supplied inputs; no supplier, storefront or payment connections.')
-    lines.append('• Review local notes-task summaries in Jobs → Task memory; kept summaries guide notes plan previews.')
+# --- the owner's view: what works here and now, in plain words ------------------------------
+
+READY, OFF, SETUP, BLOCKED = 'ready', 'off', 'not set up', 'blocked'
+# "can you read my email" asks about an ability; "can you write a poem about email" is just a request.
+_ASK = re.compile(r"(?:hey |hi )?(?:iris[, ]+)?(?:(?:can|could) you|are you able to)(?: actually| really| still| even)? "
+                  r"(?P<verb>read|check|see|access|use|control|search|browse|call|ring|phone|text|hear|talk|speak|listen|"
+                  r"remember|open|change|set)\b(?P<rest>.*)|"
+                  r"(?:hey |hi )?(?:iris[, ]+)?(?:are you (?:connected|linked) to|do you have access to|do you support)\b(?P<what>.+)",
+                  re.I)
+
+
+def areas(inventory):
+    """One row per capability, from what is registered, switched on and connected in this running copy.
+
+    state: ready / off (a setting) / not set up (needs the owner) / blocked (by a rule).
+    """
+    services, live = inventory['services'], inventory.get('live', {})
+    granted = {tool['name'] for tool in inventory['tools'] if tool['permissions_granted']}
+    rows = []
+
+    def add(key, words, state, says, tools=()):
+        rows.append({'key': key, 'words': words, 'state': state, 'says': says, 'tools': [t for t in tools if t in granted]})
+
+    if 'desktop_open_app' in granted:
+        add('apps', r'apps?|programs?|chrome|notepad|(?:file )?explorer|spotify|website|open', READY,
+            'Open installed apps, websites, folders and documents you name. No approval, except private ones such as '
+            'banking, passwords and messages.', ('desktop_open_app',))
+        add('calculator', r'calculator', READY, 'Open Calculator without approval. "Calculate 12 * 7" works it out in the app '
+            'after you approve the steps. I cannot click around in other apps.', ('desktop_open_app',))
+    if 'desktop_volume_read' in granted:
+        add('volume', r'volume|sound|mute', READY, 'Read and set the volume; setting it needs your approval.',
+            ('desktop_volume_read', 'desktop_volume_set'))
+    if 'tasks_list' in granted:
+        add('tasks', r'tasks?|goals?|to-?dos?|remind(?:ers?)?', READY, 'Keep your tasks, goals and reminders.',
+            ('tasks_create', 'tasks_complete', 'goals_create'))
+    calendar = live.get('calendar', {})
+    if services['calendar_file'] == 'configured' and 'calendar_list' in granted:
+        state = calendar.get('state', '')
+        add('calendar', r'calendars?|schedule|events?|meetings?', READY, 'Read your calendars. I cannot change them.' + (
+            ' The last sync failed, so this may be out of date.' if state == 'error' else
+            ' They have not synced yet since I started.' if state == 'not synced yet' else ''), ('calendar_list',))
+    else:
+        add('calendar', r'calendars?|schedule|events?|meetings?', SETUP, 'Your calendar needs its private link: python -m iris.calendar_sync --set-link 1.')
     if services['obsidian_folder'] == 'configured':
-        lines.append('• Search and read Obsidian notes locally, including long notes page by page. Ask “Check Obsidian” to check access.')
-        lines.append('• “Make a briefing from my notes on …”: work in the background without a model call. Jobs shows progress, cancellation, results and interrupted work you can resume after reopening IRIS.')
-    if any(name.startswith('tasks_') for name in names):
-        lines.append('• Manage local tasks and goals using the registered tools and existing approvals.')
-    lines.append('• Automatic notes and reminders: ' + services['automatic_organization'] +
-                 '; Obsidian folder: ' + services['obsidian_folder'].replace('_', ' ') + '.')
-    lines.append('• Chat selects reasoning automatically; council is available. Configured model connections have not been live-checked by this inventory.')
-    lines.append('• Web search: ' + services['web_search'].replace('_', ' ') +
-                 '. Use “search the web for …”; a search can use provider credits.')
-    lines.append('• Fish voice: ' + services['fish_voice'].replace('_', ' ') +
-                 '; recognition: ' + services['recognition'].replace('_', ' ') + '. Microphone/model readiness is checked when used.')
-    lines.append('Double clap can wake a conversation while IRIS is running and the computer is awake, with microphone permission.')
-    lines.extend(inventory['limitations'][:3])
+        add('notes', r'obsidian|notes?|vault', READY, 'Search and read your Obsidian notes. The folder is set; say "check Obsidian" to test access now.',
+            ('obsidian_search', 'obsidian_read'))
+    else:
+        add('notes', r'obsidian|notes?|vault', SETUP, 'Choose your Obsidian folder in setup.bat.')
+    if 'mail_search' in granted:
+        add('email', r'e-?mails?|inbox|gmail', READY, 'Search and read your email and save drafts you approve. I never send email.',
+            ('mail_search', 'mail_read', 'mail_draft'))
+    else:
+        add('email', r'e-?mails?|inbox|gmail', SETUP, 'No email account is connected, so I cannot read your email. To add one: python -m iris.mail.')
+    if 'school_moodle_deadlines' in granted:
+        add('school', r'moodle|school|courses?|grades?|assignments?|concordia', READY, 'Read Moodle, school Outlook, your schedule and grades. Read only, '
+            'and only while your school sign-in lasts.', ('school_moodle_deadlines',))
+    else:
+        add('school', r'moodle|school|courses?|grades?|assignments?|concordia', SETUP, 'School sites are not signed in: python -m iris.school.')
+    if 'weather_forecast' in granted:
+        add('weather', r'weather|forecast|rain|snow', READY, 'Give the weather forecast.', ('weather_forecast',))
+    if 'jobs_search' in granted:
+        add('jobs', r'jobs?|internships?|applications?', READY, 'Search internship adverts and track your applications. I never apply for you.',
+            ('jobs_search', 'jobs_track', 'jobs_list'))
+    if live.get('paid_searches'):
+        add('web', r'(?:web|internet|online|google)(?: search| research)?|search the (?:web|internet)|browse', READY,
+            f"Search the web: {live['paid_searches']} paid searches left from your approval.")
+    elif services['web_search'] == 'configured':
+        add('web', r'(?:web|internet|online|google)(?: search| research)?|search the (?:web|internet)|browse', BLOCKED,
+            'Web search may cost money, so the free-only rule blocks it. "Allow 5 paid searches today" permits a few.')
+    else:
+        add('web', r'(?:web|internet|online|google)(?: search| research)?|search the (?:web|internet)|browse', SETUP, 'Web search needs an OpenRouter key.')
+    add('voice', r'talk|speak|voice|hear me|listen|hey jarvis|wake word|clap', READY,
+        'Talk with you. ' + ('Say "Hey Jarvis" or clap twice' if live.get('wake_word') else 'Clap twice') + ' while I am running and '
+        'have the microphone.')
+    if live.get('journal') == 'on':
+        add('memory', r'remember|memory|memories|conversations?', READY, 'Remember our past conversations for '
+            f"{live.get('journal_days', 30)} days, and facts you ask me to keep.")
+    else:
+        add('memory', r'remember|memory|memories|conversations?', OFF, 'Past conversations are not being kept: ' + (
+            'the history file could not be opened or saved to.' if live.get('journal') == 'unavailable' else 'the setting is off.'))
+    if live.get('calls'):
+        add('calls', r'(?:phone )?calls?|call me|ring', READY, 'Ring your phone when you say "call me". I cannot call or text other people.')
+    else:
+        add('calls', r'(?:phone )?calls?|call me|ring|texts?|sms', SETUP, 'Phone calls are not set up. Desktop chat cannot send SMS either.')
+    add('local_model', r'local (?:ai |language )?model|offline|without (?:the )?internet', READY if live.get('local_model') else OFF,
+        'My language model runs on this laptop.' if live.get('local_model') else
+        'My language model runs in the cloud, on a free plan. No local model is connected; that is planned for the OMEN laptop. '
+        'Tasks, reminders, calendar reading and opening apps work without it.')
+    return rows
+
+
+def _titles(rows):
+    names = {'apps': 'opening apps and sites', 'calculator': 'Calculator', 'volume': 'volume', 'tasks': 'tasks, goals and reminders',
+             'calendar': 'calendar', 'notes': 'Obsidian notes', 'email': 'email', 'school': 'school sites', 'weather': 'weather',
+             'jobs': 'job search', 'web': 'web search', 'voice': 'voice', 'memory': 'remembering conversations',
+             'calls': 'phone calls', 'local_model': 'a local AI model'}
+    return [names[row['key']] for row in rows]
+
+
+def capability_reply(inventory):
+    """Short first answer; each area has a fuller one."""
+    rows = areas(inventory)
+    by_state = {state: [r for r in rows if r['state'] == state] for state in (READY, OFF, SETUP, BLOCKED)}
+    lines = ['Here is what I can do right now:']
+    lines += ['• ' + row['says'] for row in by_state[READY] if row['key'] != 'calculator']
+    if by_state[SETUP]:
+        lines.append('Not set up yet: ' + ', '.join(_titles(by_state[SETUP])) + '.')
+    if by_state[BLOCKED] or by_state[OFF]:
+        lines.append('Off: ' + ', '.join(_titles(by_state[BLOCKED] + by_state[OFF])) + '.')
+    lines.append('I never click around the screen freely, run commands, send email, or spend money by myself. '
+                 'Desktop chat cannot send SMS messages.')
+    lines.append('Ask "can you …?", "what requires my approval?" or "what have you actually tested?" for more.')
+    return '\n'.join(lines)
+
+
+def capability_context(inventory):
+    """One line of facts for the language model, so it never offers what is not connected."""
+    rows = areas(inventory)
+    ready = _titles([r for r in rows if r['state'] == READY])
+    rest = _titles([r for r in rows if r['state'] != READY])
+    return (' Working in this copy now: ' + ', '.join(ready) + '. Not available now: ' + (', '.join(rest) or 'nothing listed') +
+            '. Say so plainly if asked for one of those.')
+
+
+def ability_answer(row):
+    says = row['says']
+    if row['state'] != READY:
+        return 'Not at the moment, sir. ' + says
+    return 'Yes, sir. ' + (says if says.startswith(('My ', 'I ')) else 'I can ' + says[0].lower() + says[1:])
+
+
+def about_capability(text, inventory):
+    """The row a "can you …?" question is about, or None when it is not such a question."""
+    match = _ASK.fullmatch(text.strip().rstrip('?!. '))
+    if not match:
+        return None
+    what = match['what'] or match['verb'] + match['rest']
+    if len(what.split()) > 6:
+        return None  # a real request with details, not a question about abilities
+    found = [(m.start(), -len(m.group()), index) for index, row in enumerate(areas(inventory))
+             if (m := re.search(r'\b(?:' + row['words'] + r')\b', what, re.I))]
+    if not found:
+        return None
+    order = sorted(found, key=lambda item: (areas(inventory)[item[2]]['key'] == 'apps', item))
+    return areas(inventory)[order[0][2]]
+
+
+def approval_reply(inventory):
+    """What asks first, read from the registered tools rather than from a written list."""
+    asks = sorted({tool['name'] for tool in inventory['tools']
+                   if tool['permissions_granted'] and (tool['side_effects'] or not tool['reversible'])
+                   # Opening is the owner's standing rule: no approval, except private apps (added below).
+                   and not tool['name'].startswith(('desktop_open_', 'desktop_start_'))})
+    lines = ['I ask you before:']
+    lines += ['• ' + name.replace('desktop_', '').replace('_', ' ') for name in asks]
+    lines += ['• opening private apps and sites (banking, passwords, messages, email)',
+              '• anything that may cost money, and calculating or writing in an app',
+              'I do not ask before opening ordinary apps or sites, or before reading your tasks, calendar, notes and weather.']
+    if inventory['services']['automatic_organization'] == 'enabled':
+        lines.append('Automatic organisation is on: tasks, goals and notes taken from your own words are saved without asking, '
+                     'and "undo the last change" reverses them.')
+    return '\n'.join(lines)
+
+
+def tested_reply(inventory, receipts):
+    """Only this laptop's own receipts count as tested; an automated test or a setting does not."""
+    known = {tool['name'] for tool in inventory['tools']}
+    done, checked, unsure = {}, set(), set()
+    for row in receipts:
+        name = row['tool']
+        if row['verification'] == 'verified':
+            checked.add(name)
+        if row['outcome'] == 'returned':
+            done.setdefault(name, [0, str(row['started'])[:10]])[0] += 1
+        else:
+            unsure.add(name)
+    lines = []
+    if done:
+        lines.append('These have really run on this laptop, by my action history:')
+        lines += [f"• {name.replace('_', ' ')}: {count} time{'s' if count != 1 else ''}, last on {last}"
+                  + ('' if name in checked else ' (ran; the result was not separately checked)')
+                  for name, (count, last) in sorted(done.items())]
+    else:
+        lines.append('My action history has no completed actions on this laptop, so I cannot claim any as tested here.')
+    failed = sorted(unsure - set(done))
+    if failed:
+        lines.append('Tried without success: ' + ', '.join(n.replace('_', ' ') for n in failed) + '.')
+    never = sorted(known - set(done) - unsure)
+    if never:
+        lines.append('No record of use here: ' + ', '.join(n.replace('_', ' ') for n in never) + '.')
+    lines.append('My automated tests use stand-ins for apps and services, so they are not proof on this laptop.')
     return '\n'.join(lines)

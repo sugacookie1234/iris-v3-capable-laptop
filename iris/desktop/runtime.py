@@ -20,10 +20,12 @@ from iris.tools import Approval, ToolExecutor
 from iris.tools.models import ResultStatus
 from iris.tools.models import RequestOrigin, ToolResult, ToolFailure, FailureCode
 from iris.desktop.web_search import search_query, research
+from iris.spending import allow, parse_request, question, revoke
 from iris.desktop.autonomy import Autonomy, enabled as automatic_enabled
 from iris.desktop.commands import DesktopCommands, normalize
 from iris.desktop.action_history import ActionHistory
-from iris.desktop.capabilities import build_capabilities, capability_reply
+from iris.desktop.capabilities import (READY, ability_answer, about_capability, approval_reply, build_capabilities, capability_context,
+                                       capability_reply, tested_reply)
 from iris.desktop.vault_commands import VaultCommands
 from iris.goals.store import GoalStore
 from iris.workflows import WorkflowRegistry
@@ -73,6 +75,8 @@ class DesktopRuntime:
         self.memory_path = self.data_dir / 'memory.sqlite3'
         from iris.memory.journal import Journal, enabled as journal_enabled
         self.journal = None
+        self.journal_error = ''  # why conversations are not being kept, shown to the owner
+        self._last_refusal = ''  # answers "why can't you do this?"
         self.journal_session = secrets.token_hex(8)  # tells this session's exchanges from earlier ones
         if journal_enabled(self.settings):
             try:
@@ -81,8 +85,8 @@ class DesktopRuntime:
                 days = 30
             try:
                 self.journal = Journal(self.data_dir / 'conversation_journal.sqlite3', days=days)
-            except (OSError, ValueError):
-                self.journal = None
+            except Exception as exc:  # a lost key or damaged file must not stop IRIS starting
+                self.journal_error = type(exc).__name__
         self.tasks_path = self.data_dir / 'tasks.sqlite3'
         cfg = {**self.settings,
                'IRIS_MEMORY_PATH': str(self.memory_path),
@@ -118,8 +122,8 @@ class DesktopRuntime:
             'You are IRIS in a local Windows desktop interface, also available in Chrome. Your answers can be spoken aloud. '
             'Use concise natural sentences for ordinary conversation; give detail when requested. '
             'Do not claim to be JARVIS. Local tasks, goals, briefings, confirmed memory, and '
-            'configured workspace/Obsidian tools are available. Direct owner commands can open Chrome, '
-            'Obsidian, Notepad, Calculator, File Explorer and the configured workspace/vault folders, '
+            'configured workspace/Obsidian tools are available. Direct owner commands can open installed apps, '
+            'websites, documents and the configured workspace/vault folders, '
             'read or set system volume, find files by name and give a local daily briefing. '
             '"Start my workspace" opens Chrome, Obsidian and the workspace folder. These commands '
             'run in a local dispatcher; your generated text cannot execute them. Only claim an action '
@@ -140,7 +144,7 @@ class DesktopRuntime:
             'Job details and source excerpts are not included in this model context. '
             'An optional separate SMS/call bridge is available through setup-phone.bat and start-phone.bat; '
             'it requires provider and HTTPS setup. You cannot inspect whether it is configured or running here, '
-            'and desktop chat cannot send texts or place calls. Voice wake words and a Windows background service are not connected. '
+            'and desktop chat cannot send texts. A Windows background service is not connected. '
             'Only report facts supported by context. '
             'The configured language model runs at the user-selected provider endpoint; the default is cloud OpenRouter. '
             'Local memory storage does not make cloud reasoning private or offline. '
@@ -148,7 +152,8 @@ class DesktopRuntime:
             'Whisper can use NVIDIA acceleration when available; do not assume the active speech engine or device. '
             'Council mode offers advice only and cannot execute tools. '
             'Public web research is available when the user starts a request with "search the web for" '
-            'or /search. It uses OpenRouter search credit and returns source links. Ordinary chat does not '
+            'or /search, but it may cost money: the free-only rule blocks it unless the user has said, for example, '
+            '"allow 5 paid searches today". Ordinary chat does not '
             'browse automatically. Do not claim to have searched for an ordinary chat response. '
             'The current local date and time are supplied fresh with every message.'
         )
@@ -238,6 +243,12 @@ class DesktopRuntime:
                                  getattr(self.brain, 'suggest_focus', None))  # brief focus (positional)
             self.autonomy.start()
             return self.autonomy.status()
+
+    def _outside_text(self, source=None):
+        """Note that outside text joined the conversation, or (no source) that it was cleared."""
+        outside = getattr(getattr(self.brain, '_tool_executor', None), 'outside', None)
+        if outside is not None:
+            outside.read(source) if source else outside.clear()
 
     def approve(self, summary, identifier=None, timeout=90, cancelled=None):
         event = threading.Event()
@@ -395,6 +406,7 @@ class DesktopRuntime:
             raise BusyError('Wait for the current response before clearing the conversation.')
         try:
             self.history.clear()
+            self._outside_text()  # nothing read earlier is left in the conversation
             if self._plan_run is not None:
                 self._plan_run.cancel(self._plan_run.plan.id)
             self._plan_run = None
@@ -416,7 +428,43 @@ class DesktopRuntime:
             executor.specifications() if isinstance(executor, ToolExecutor) else (),
             getattr(self.brain, '_tool_permissions', ()),
             workflows.definitions() if isinstance(workflows, WorkflowRegistry) else (),
-            briefing_specs=self._notes_briefing.specifications() if self._notes_briefing else ())
+            briefing_specs=self._notes_briefing.specifications() if self._notes_briefing else (),
+            live=self._live_state())
+
+    def _capability_line(self):
+        try:
+            return capability_context(self.capabilities())
+        except Exception:
+            return ''  # never block a reply over the description of what works
+
+    def _last_run(self):
+        from iris.desktop.lifecycle import describe
+        lifecycle = getattr(self, 'lifecycle', None)
+        row = lifecycle.previous() if lifecycle is not None else None
+        if row is None:
+            return 'I have no record of an earlier run.'
+        return 'Last time: ' + describe(row)
+
+    def _live_state(self):
+        """What is switched on and connected in this process. Reads local state only; contacts nothing."""
+        from iris.call.service import CallConfig, CallError
+        from iris.spending import approvals, host
+        from iris.voice import wake_word
+        try:
+            CallConfig.from_settings(self.settings)
+            calls = True
+        except CallError:
+            calls = False
+        try:
+            searches = sum(a['left'] for a in approvals(self.provider_usage) if a['category'] == 'research')
+        except ValueError:
+            searches = 0
+        sync = getattr(self, 'calendar_sync', None)
+        return {'calls': calls, 'paid_searches': searches, 'calendar': dict(sync.status) if sync is not None else {},
+                'wake_word': wake_word.enabled(self.settings, self.data_dir),
+                'journal': 'unavailable' if self.journal_error else 'on' if self.journal is not None else 'off',
+                'journal_days': self.journal.days if self.journal is not None else 0,
+                'local_model': host(self.config.provider.base_url) in ('127.0.0.1', 'localhost', '::1')}
 
     def _briefing_runner(self):
         if self._notes_briefing is None:
@@ -577,8 +625,28 @@ class DesktopRuntime:
         if command in {'what can you do', 'what can you do so far', 'show capabilities', 'list capabilities'}:
             inventory = self.capabilities()
             return DesktopCommands.answer(capability_reply(inventory),
-                'I can help with chat, briefings, finding files and approved desktop controls. '
-                'The screen shows your configured services and current limitations.', capabilities=inventory)
+                'The list on screen is what works right now, sir, and what still needs setting up.', capabilities=inventory)
+        if re.fullmatch(r"(?:did you (?:crash|stop|close)(?: last time)?|when did you (?:last )?(?:stop|close|crash)(?: last)?|"
+                        r"why did you (?:stop|close|crash)|what happened last time)", command):
+            return DesktopCommands.answer(self._last_run())
+        if re.fullmatch(r'what (?:requires|needs) (?:my )?(?:approval|permission)|what do you (?:need|ask) (?:my )?(?:approval|permission) for', command):
+            return DesktopCommands.answer(approval_reply(self.capabilities()), 'The list is on screen, sir.')
+        if re.fullmatch(r'what have you (?:actually |really )?tested(?: so far)?|what has (?:actually |really )?been tested', command):
+            return DesktopCommands.answer(tested_reply(self.capabilities(), self.action_history.rows()),
+                'The screen lists what has really run on this laptop, sir.')
+        if re.fullmatch(r"why (?:can['’]?t|cannot|can not|couldn['’]?t|won['’]?t) you(?: do (?:this|that|it))?[?.!]*",
+                        re.sub(r'^(?:hey )?iris[ ,]+', '', text.strip().casefold())):
+            if self._last_refusal:
+                return DesktopCommands.answer(self._last_refusal)
+        # normalize() drops a polite "can you", which is the whole question here, so read the owner's own words.
+        asked = re.sub(r'^(?:(?:hey|hi|hello)[ ,]+)?(?:iris[ ,]+)?', '', text.strip().casefold())
+        row = about_capability(asked, self.capabilities()) if re.match(r'(?:can|could|are|do) you\b', asked) else None
+        # "Can you check my email?" is a request when email works; it is a question about abilities when it doesn't.
+        if row is not None and (row['state'] != READY or re.match(r'(?:are you (?:connected|linked|able)|do you (?:have|support))|'
+                                r'(?:can|could) you (?:control|use|access|hear|talk|speak|open apps)\b', asked)):
+            if row['state'] != READY:
+                self._last_refusal = row['says']
+            return DesktopCommands.answer(ability_answer(row))
         if command in {'what have you done today', 'what did you do today', 'show action history', 'show my action history'}:
             report = self.action_history.report(self.config.timezone, today='today' in command)
             executors = [getattr(self.brain, '_tool_executor', None),
@@ -1084,6 +1152,9 @@ class DesktopRuntime:
                 local_answer = self._semantic_answer(text) if mode == 'auto' else None
             if local_answer is None:
                 local_answer = self.orchestrator.handle(text) if mode == 'auto' else None
+                if (local_answer is not None and self.history and self.orchestrator.context is None
+                        and local_answer.get('reply', '').startswith('There is no active example')):
+                    local_answer = None  # "what if the rate were eight percent?" may follow an ordinary conversation
             if local_answer is None and not enabled:
                 local_answer = self._awareness_command(text) if mode == 'auto' else None
             if local_answer is None and mode == 'auto' and not enabled:
@@ -1115,11 +1186,30 @@ class DesktopRuntime:
                 ) + ('' if enabled else self.autonomy.context(text))
             else:
                 self.brain._runtime_context = self._base_context + ' Local task and goal writes ask for confirmation. Automatic organization is paused.'
+            wanted = parse_request(text) if mode == 'auto' else None
+            if wanted is not None:  # only the owner's own words reach here; no model tool can grant this
+                self.last_route = 'LOCAL'
+                if wanted == 'stop':
+                    revoke(self.provider_usage)
+                    return {'reply': 'Paid requests are off again.', 'route': 'LOCAL'}
+                if not self.approve(question(*wanted)):
+                    return {'reply': 'Nothing changed. I will stay with free services.', 'route': 'LOCAL'}
+                allow(self.provider_usage, *wanted)
+                return {'reply': f'Very good. Up to {wanted[1]}, then I return to free services only.', 'route': 'LOCAL'}
+            self.brain._runtime_context += self._capability_line()
             web_on = str(self.settings.get('IRIS_WEB_SEARCH', 'true')).lower() != 'false'
             query = search_query(text) if mode == 'auto' and web_on else None
             if query is not None:
                 capture = False
-                answer = research(self.config, query)
+                try:
+                    answer = research(self.config, query)
+                except Exception as exc:
+                    if 'free-only policy' not in str(exc):
+                        raise
+                    self.last_route = 'LOCAL'  # refused here, before any network call
+                    self._last_refusal = str(exc)
+                    return {'reply': str(exc), 'route': 'LOCAL'}
+                self._outside_text('web pages')  # the reply joins the conversation the model sees next
                 cited = answer['reply'] + '\nSources:\n' + '\n'.join(
                     item['title'] + ': ' + item['url'] for item in answer['sources'])
                 self.history.extend([LLMMessage(MessageRole.USER, text), LLMMessage(MessageRole.ASSISTANT, cited)])
@@ -1161,6 +1251,9 @@ class DesktopRuntime:
                         raise ValueError('That memory was not found. Open Memories to select it.')
                     if self.approve('Forget this memory?\n\n' + item.summary):
                         store.forget(item.id)
+                        if self.journal is not None:  # or the same fact would come back from past conversations
+                            self.journal.forget_about(item.value)
+                        self.history.clear()
                         return {'reply': 'That memory has been forgotten.', 'route': 'LOCAL'}
                     return {'reply': 'I kept that memory.', 'route': 'LOCAL'}
                 message = ('Ask the council: ' + text) if mode == 'council' else text
@@ -1224,8 +1317,9 @@ class DesktopRuntime:
                 if self.journal is not None:  # remembered across sessions (IRIS_JOURNAL=off disables)
                     try:
                         self.journal.add(text, result.text, self.journal_session)
-                    except Exception:
-                        pass
+                        self.journal_error = ''
+                    except Exception as exc:  # the reply still counts, but IRIS must not claim it will remember
+                        self.journal_error = type(exc).__name__
                 self.last_route = result.route.reasoning.value
                 answer = {'reply': result.text, 'route': self.last_route}
                 if getattr(result, 'sources', ()):
@@ -1242,7 +1336,9 @@ class DesktopRuntime:
                                         'model': c.target.model} for c in council.candidates],
                         'rankings': [{'reviewer': r.reviewer_name, 'text': r.evaluation,
                                       'ranking': list(r.ranking)} for r in council.rankings],
-                        'failures': list(council.failures), 'chairman': council.chairman_model}
+                        'failures': list(council.failures), 'chairman': council.chairman_model,
+                        'requests': len(council.candidates) + len(council.rankings) + 1,
+                        'models': sorted({c.target.model for c in council.candidates} | {council.chairman_model})}
                 return answer
         finally:
             if capture:

@@ -10,7 +10,8 @@ from unittest.mock import patch
 from iris.usage import ProviderUsage
 
 _HIGH_LIMITS = {'IRIS_PROVIDER_LIMIT_HOUR': '10000', 'IRIS_PROVIDER_LIMIT_DAY': '10000',
-                'IRIS_PROVIDER_LIMIT_SESSION': '10000'}
+                'IRIS_PROVIDER_LIMIT_SESSION': '10000',
+                'IRIS_FREE_PROVIDERS': 'example.invalid,api.groq.com,fast.invalid,deep.invalid,chairman.invalid,provider.invalid'}
 
 
 def setUpModule():

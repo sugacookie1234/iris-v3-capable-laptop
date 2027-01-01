@@ -14,32 +14,32 @@ class ProviderUsageTests(unittest.TestCase):
     def test_restart_and_rolling_recovery(self):
         now=[0];policy={'IRIS_PROVIDER_LIMIT_HOUR':'1'}
         first=ProviderUsage(self.path,policy,clock=lambda:now[0],session='a')
-        with first.reserve('model'):pass
+        with first.reserve('model','free'):pass
         second=ProviderUsage(self.path,policy,clock=lambda:now[0],session='b')
         with self.assertRaises(ProviderLimitError):
-            with second.reserve('model'):pass
+            with second.reserve('model','free'):pass
         now[0]=3601
-        with second.reserve('model'):pass
+        with second.reserve('model','free'):pass
     def test_cross_instance_concurrency_and_cancellation(self):
         policy={'IRIS_PROVIDER_LIMIT_CONCURRENT':'1'}
         first=ProviderUsage(self.path,policy)
         def attempt(_):
             try:
-                with ProviderUsage(self.path,policy).reserve('model'):return True
+                with ProviderUsage(self.path,policy).reserve('model','free'):return True
             except ProviderLimitError:return False
         with self.assertRaises(KeyboardInterrupt):
-            with first.reserve('model'):
+            with first.reserve('model','free'):
                 with ThreadPoolExecutor(max_workers=8) as pool:
                     self.assertEqual(list(pool.map(attempt,range(8))),[False]*8)
                 raise KeyboardInterrupt
-        with first.reserve('model'):pass
+        with first.reserve('model','free'):pass
     def test_abandoned_reservation_remains_blocking_after_restart(self):
         usage=ProviderUsage(self.path,{'IRIS_PROVIDER_LIMIT_CONCURRENT':'1'})
         db=usage._connect()
         try:db.execute("INSERT INTO provider_attempts VALUES ('synthetic','model','old',0,'reserved')")
         finally:db.close()
         with self.assertRaises(ProviderLimitError):
-            with usage.reserve('model'):pass
+            with usage.reserve('model','free'):pass
 
     def test_council_fanout_is_bounded_before_execution(self):
         from iris.brain.council import CouncilExecutor, CouncilExecutionError

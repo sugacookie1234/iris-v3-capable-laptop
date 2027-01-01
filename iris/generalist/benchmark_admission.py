@@ -184,7 +184,8 @@ class LiveBenchmarkProvider:
         except ValueError:
             raise AdmissionRefused('Run admission refused before provider invocation.') from None
         started = time.monotonic()
-        with self.run.usage.reserve('model'):
+        # Counts attempts only; the provider call below passes the free-only rule itself.
+        with self.run.usage.reserve('model', 'free'):
             self.run.check(request)
             record = {'provider':self.name,'model':request.model,'status':'started',
                       'input_tokens':None,'output_tokens':None,'cost':None,'seconds':None,

@@ -114,7 +114,7 @@ function addSources(answer,sources){
   }
   if(list.children.length)answer.append(list);
 }
-async function loadStatus(){try{status=await api('/api/status');if(disposed)return;renderSpeechStatus();organization?.start();jobs?.start();await restoreStandby();}catch(error){if(!disposed)toast(error.message);}}
+async function loadStatus(){try{status=await api('/api/status');if(disposed)return;if(status.last_run_problem&&!sessionStorage.irisLastRun){sessionStorage.irisLastRun='1';toast(status.last_run_problem);}renderSpeechStatus();organization?.start();jobs?.start();await restoreStandby();}catch(error){if(!disposed)toast(error.message);}}
 function saveStandby(value){try{globalThis.localStorage?.setItem('iris.standby',value);}catch{}}
 async function restoreStandby(){
   if(!status?.desktop_window||!window.chrome?.webview||!recordedInput||disposed||activated||activating)return;
@@ -441,7 +441,7 @@ async function showActivity(){try{const data=await api('/api/activity'),body=pan
     if(item.undoable&&item.state==='applied'){const button=document.createElement('button');button.textContent='Undo';button.onclick=()=>undoAutomatic(item.id);row.append(button);}body.append(row);}
 }catch(error){toast(error.message);}}
 $('activityBtn').onclick=showActivity;
-function showCouncil(){if(!latestCouncil){toast('There is no council review in this conversation yet.');return;}const body=panel('Council review');for(const candidate of latestCouncil.candidates)paragraph(body,candidate.seat+' · '+candidate.model+'\n'+candidate.text);for(const ranking of latestCouncil.rankings)paragraph(body,ranking.reviewer+' review\n'+ranking.text);if(latestCouncil.failures.length)paragraph(body,'Partial failures: '+latestCouncil.failures.join(', '));}
+function showCouncil(){if(!latestCouncil){toast('There is no council review in this conversation yet.');return;}const body=panel('Council review');if(latestCouncil.requests)paragraph(body,latestCouncil.requests+' requests to '+(latestCouncil.models.length===1?'one model, '+latestCouncil.models[0]+'. The roles are different instructions to that same model, not separate experts.':latestCouncil.models.length+' models: '+latestCouncil.models.join(', ')+'.'));for(const candidate of latestCouncil.candidates)paragraph(body,candidate.seat+' · '+candidate.model+'\n'+candidate.text);for(const ranking of latestCouncil.rankings)paragraph(body,ranking.reviewer+' review\n'+ranking.text);if(latestCouncil.failures.length)paragraph(body,'Partial failures: '+latestCouncil.failures.join(', '));}
 function showHelp(){const body=panel('Just ask IRIS');const list=document.createElement('div');list.className='command-list';body.append(list);
   for(const text of ['“Show my tasks”','“Show my goals”','“Show my notes”','“Show jobs”','“Show task memory”','“Show activity”','“Undo the last change”','“Pause automatic organization”','“Show my memories”','“Start a new chat”','“Weather update”','“Market update”','“What time is it?”','“Mute” / “Unmute”','“Show council review”','“Close the panel”','“Approve” / “Cancel”'])paragraph(list,text);
   paragraph(body,'Double clap to wake, then speak naturally. A pause sends your request. After a spoken reply, “Anything else?” opens five seconds to begin a follow-up without clapping again. Silence returns to standby without an upload. Say “That’s all” to finish, or hold Space for manual recording. Click the core or hold Space to interrupt a spoken reply.');

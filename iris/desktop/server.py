@@ -27,6 +27,11 @@ from iris.desktop.web_search import web_available
 from iris.voice.fish_audio import normalize_tts_text, FISH_SPEECH_TEMPERATURE, FISH_SPEECH_TOP_P
 
 
+def voice_cost(settings):
+    from iris.spending import speech_cost
+    return speech_cost(settings.get('IRIS_FISH_MODEL', 's2.1-pro-free'))
+
+
 def voice_request(settings, text):
     key = settings.get('IRIS_FISH_API_KEY')
     if not key:
@@ -336,7 +341,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, app.partial_reply())
             elif path == '/api/status':
                 cfg = app.settings
-                self._json(200, {'name': 'IRIS', 'brain': True, 'voice': bool(cfg.get('IRIS_FISH_API_KEY')),
+                lifecycle = getattr(app, 'lifecycle', None)
+                self._json(200, {'last_run_problem': lifecycle.notice() if lifecycle is not None else None,
+                    'free_only': True, 'name': 'IRIS', 'brain': True, 'voice': bool(cfg.get('IRIS_FISH_API_KEY')),
                     'desktop_window': self.server.desktop_window,
                     'web_search': web_available(app.config) and str(cfg.get('IRIS_WEB_SEARCH', 'true')).lower() != 'false',
                     'clap': {'engine': 'sounddevice', 'sample_rate': SAMPLE_RATE, 'block_ms': BLOCK_MS},
@@ -387,7 +394,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _stream_voice(self, text):
         try:
-            with self.server.limits.reserve('voice'), (self.server.runtime.provider_usage.reserve('fish_tts') if hasattr(self.server.runtime, 'provider_usage') else nullcontext()):
+            with self.server.limits.reserve('voice'), (self.server.runtime.provider_usage.reserve('fish_tts', voice_cost(self.server.runtime.settings)) if hasattr(self.server.runtime, 'provider_usage') else nullcontext()):
                 self._stream_voice_reserved(text)
         except (UsageLimitError, ProviderLimitError) as exc:
             self._json(429, {'error': str(exc)})

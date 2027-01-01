@@ -57,6 +57,81 @@ class CapabilityTests(unittest.TestCase):
             self.assertNotIn(private, serialized)
         self.assertIn('cannot send SMS', capability_reply(inventory))
 
+    def ask(self, text):
+        answer = self.app.chat(text)
+        return answer['reply']
+
+    def test_questions_about_abilities_are_answered_from_this_running_copy(self):
+        for question, words in (
+                ('Can you read my emails?', 'No email account is connected'),
+                ('Are you connected to Obsidian?', 'Choose your Obsidian folder'),
+                ('Can you control Calculator?', 'I cannot click around in other apps'),
+                ('Hey IRIS, can you access my calendar?', 'needs its private link'),
+                ('Can you call me?', 'not set up')):
+            with self.subTest(question=question):
+                reply = self.ask(question)
+                self.assertIn(words, reply)
+                self.assertTrue(reply.startswith(('Yes, sir', 'Not at the moment')))
+        self.assertEqual(self.brain.calls, [])
+
+    def test_local_model_answer_follows_the_configured_endpoint(self):
+        self.assertIn('runs on this laptop', self.ask('Can you use your local model?'))
+        self.app.config = replace(self.app.config, provider=replace(self.app.config.provider, base_url='https://openrouter.ai/api/v1'))
+        self.assertIn('runs in the cloud', self.ask('Can you use your local model?'))
+
+    def test_ordinary_requests_are_not_mistaken_for_questions_about_abilities(self):
+        from iris.desktop.capabilities import about_capability
+        inventory = self.app.capabilities()
+        for text in ('can you write me a poem about the web', 'can you remind me to call mum tomorrow', 'can you help me with email etiquette',
+                     'can you tell me about the history of the internet', 'do you like music'):
+            self.assertIsNone(about_capability(text, inventory), text)
+
+    def test_connected_state_changes_the_answer(self):
+        from iris.desktop.capabilities import areas
+        self.assertEqual({r['key']: r['state'] for r in areas(self.app.capabilities())}['calendar'], 'not set up')
+        inventory = self.app.capabilities()
+        inventory['services']['calendar_file'] = 'configured'
+        inventory['tools'].append({'name': 'calendar_list', 'permissions_granted': True, 'side_effects': [], 'reversible': True})
+        for state, words in (('error', 'last sync failed'), ('not synced yet', 'have not synced yet'), ('ok', 'cannot change them')):
+            inventory['live']['calendar'] = {'state': state}
+            row = next(r for r in areas(inventory) if r['key'] == 'calendar')
+            self.assertIn(words, row['says'])
+
+    def test_every_listed_ready_tool_is_really_registered(self):
+        from iris.desktop.capabilities import areas
+        inventory = self.app.capabilities()
+        registered = {tool['name'] for tool in inventory['tools']}
+        for row in areas(inventory):
+            self.assertLessEqual(set(row['tools']), registered)
+
+    def test_approval_list_comes_from_the_tools_and_leaves_out_opening_apps(self):
+        reply = self.ask('What requires my approval?')
+        self.assertIn('volume set', reply)
+        self.assertNotIn('open installed app', reply)
+        self.assertIn('private apps', reply)
+
+    def test_tested_answer_uses_receipts_only(self):
+        self.assertIn('cannot claim any as tested', self.ask('What have you actually tested?'))
+        rows = [{'tool': 'desktop_volume_read', 'outcome': 'returned', 'verification': 'verified', 'started': '2026-12-30T10:00:00'},
+                {'tool': 'desktop_volume_set', 'outcome': 'failed', 'verification': 'not_executed', 'started': '2026-12-30T10:00:00'}]
+        with patch.object(self.app.action_history, 'rows', return_value=rows):
+            reply = self.ask('What have you actually tested?')
+        self.assertIn('desktop volume read: 1 time, last on 2026-12-30', reply)
+        self.assertIn('Tried without success: desktop volume set', reply)
+
+    def test_last_run_is_told_as_recorded(self):
+        from types import SimpleNamespace
+        self.assertIn('no record', self.ask('Did you crash?'))
+        row = {'state': 'ended_unrecorded', 'reason': 'unknown', 'last_seen': 1_798_000_000, 'recovery': None}
+        self.app.lifecycle = SimpleNamespace(previous=lambda: row)
+        reply = self.ask('What happened last time?')
+        self.assertIn('ended without a normal stop', reply)
+        self.assertNotIn('stopped normally', reply)
+
+    def test_why_not_repeats_the_real_reason(self):
+        self.ask('Can you read my emails?')
+        self.assertIn('No email account is connected', self.ask("Why can't you do this?"))
+
     def test_misconfigured_model_ids_cannot_expose_keys_endpoints_or_absolute_paths(self):
         for value in ('sk-not-a-real-secret-value', 'https://host/private', 'C:/private/model'):
             inventory = build_capabilities(replace(self.app.config, model=value,

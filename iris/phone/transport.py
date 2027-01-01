@@ -1,10 +1,12 @@
 """Bounded, owner-only Twilio sends; an accepted SID is not delivery confirmation."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import re
 from xml.etree import ElementTree
 
 from iris.phone.config import PhoneConfig, PhoneDisabled
+from iris.usage import SpendingBlocked
 
 
 _UNCONFIRMED = "Phone provider did not confirm acceptance. Check Twilio before retrying."
@@ -36,6 +38,11 @@ def _accepted_sid(response: object, kind: str) -> str:
     return sid
 
 
+def _paid(category):
+    from iris.usage import default_usage
+    return default_usage().reserve(category, "metered")
+
+
 class TwilioTransport:
     """There is deliberately no recipient argument: only the saved owner is reachable."""
 
@@ -51,19 +58,25 @@ class TwilioTransport:
                                 http_client=TwilioHttpClient(timeout=10, max_retries=0))
             except Exception:
                 raise TransportError(_UNCONFIRMED) from None
+            self._reserve = _paid
+        else:
+            self._reserve = lambda category: nullcontext()  # a supplied client is a test double
         self._client = client
 
     def send_sms(self, text: str) -> str:
         """Submit one bounded SMS and return its SID; never retry an ambiguous send."""
         body = _message(text, 700)
         try:
-            response = self._client.messages.create(
-                to=self._config.owner_number,
-                from_=self._config.from_number,
-                body=body,
-                status_callback=self._config.public_url + "/phone/status",
-            )
+            with self._reserve("twilio_sms"):
+                response = self._client.messages.create(
+                    to=self._config.owner_number,
+                    from_=self._config.from_number,
+                    body=body,
+                    status_callback=self._config.public_url + "/phone/status",
+                )
             return _accepted_sid(response, "sms")
+        except SpendingBlocked as blocked:
+            raise TransportError(str(blocked)) from None
         except Exception:
             raise TransportError(_UNCONFIRMED) from None
 
@@ -75,16 +88,19 @@ class TwilioTransport:
         ElementTree.SubElement(response_xml, "Hangup")
         twiml = ElementTree.tostring(response_xml, encoding="unicode")
         try:
-            response = self._client.calls.create(
-                to=self._config.owner_number,
-                from_=self._config.from_number,
-                twiml=twiml,
-                timeout=20,
-                time_limit=120,
-                status_callback=self._config.public_url + "/phone/status",
-                status_callback_event=["completed"],
-                status_callback_method="POST",
-            )
+            with self._reserve("twilio_call"):
+                response = self._client.calls.create(
+                    to=self._config.owner_number,
+                    from_=self._config.from_number,
+                    twiml=twiml,
+                    timeout=20,
+                    time_limit=120,
+                    status_callback=self._config.public_url + "/phone/status",
+                    status_callback_event=["completed"],
+                    status_callback_method="POST",
+                )
             return _accepted_sid(response, "call")
+        except SpendingBlocked as blocked:
+            raise TransportError(str(blocked)) from None
         except Exception:
             raise TransportError(_UNCONFIRMED) from None

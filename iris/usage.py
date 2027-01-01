@@ -10,6 +10,10 @@ _SESSION = uuid.uuid4().hex
 class ProviderLimitError(ValueError):
     pass
 
+class SpendingBlocked(ProviderLimitError):
+    """Refused by the free-only rule (iris/spending.py). No request was sent."""
+
+
 class ProviderUsage:
     def __init__(self, path, settings=None, *, clock=time.time, session=None):
         self.path=Path(path)
@@ -17,6 +21,8 @@ class ProviderUsage:
         self.session=session or _SESSION
         self.policy={}
         settings=settings or {}
+        from iris.spending import free_hosts
+        self.free_hosts=free_hosts(settings)
         for key,default in [('HOUR',120),('DAY',500),('SESSION',500),('CONCURRENT',4)]:
             raw=settings.get('IRIS_PROVIDER_LIMIT_'+key,default)
             if isinstance(raw,bool) or not str(raw).isascii() or not str(raw).isdigit() or not 1<=int(raw)<=100000:
@@ -30,8 +36,21 @@ class ProviderUsage:
         return db
 
     @contextmanager
-    def reserve(self, category):
-        if category not in ('model','research','fish_tts','fish_asr','diagnostic'):
+    def connection(self):
+        """One write transaction on the ledger, for the owner's spending approvals."""
+        try:
+            with closing(self._connect()) as db:
+                db.execute('BEGIN IMMEDIATE')
+                yield db
+                db.commit()
+        except sqlite3.Error:
+            raise ProviderLimitError('Provider usage accounting unavailable.') from None
+
+    @contextmanager
+    def reserve(self, category, cost='unknown'):
+        """Admit one provider request. `cost` must be stated: anything not known to be free needs an approval."""
+        from iris import spending
+        if category not in spending.OPERATIONS:
             raise ValueError('Unknown provider usage category.')
         identifier=uuid.uuid4().hex
         now=self.clock()
@@ -43,6 +62,8 @@ class ProviderUsage:
                     (now-3600,now-86400,self.session,category)).fetchone()
                 if any(value>=self.policy[key] for value,key in zip((hour,day,session,active),('HOUR','DAY','SESSION','CONCURRENT'))):
                     raise ProviderLimitError('Local provider request budget exhausted. No request was sent. Unfinished reservations after a crash require owner review.')
+                if cost!=spending.FREE and not spending.spend(db,category,now):
+                    raise SpendingBlocked(spending.refusal(category,cost))
                 db.execute('INSERT INTO provider_attempts VALUES (?,?,?,?,?)',(identifier,category,self.session,now,'reserved'))
                 db.execute("DELETE FROM provider_attempts WHERE started<? AND state!='reserved' AND session!=?",(now-86400,self.session))
                 db.commit()

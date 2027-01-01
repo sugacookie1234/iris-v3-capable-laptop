@@ -14,7 +14,7 @@ class ProviderAdapterTests(unittest.TestCase):
     def test_provider_error_counts_and_quota_prevents_transport(self):
         usage=ProviderUsage(self.path,{'IRIS_PROVIDER_LIMIT_HOUR':'1'})
         provider=OpenAICompatibleProvider(OpenAICompatibleConfig('test','http://127.0.0.1:9',usage=usage))
-        request=SimpleNamespace(web_search=False)
+        request=SimpleNamespace(web_search=False,model='synthetic')
         with patch.object(provider,'_generate',side_effect=RuntimeError('synthetic')) as transport:
             with self.assertRaises(RuntimeError):provider.generate(request)
             with self.assertRaises(OpenAICompatibleError):provider.generate(request)
@@ -22,7 +22,7 @@ class ProviderAdapterTests(unittest.TestCase):
     def test_database_failure_blocks_transport(self):
         provider=OpenAICompatibleProvider(OpenAICompatibleConfig('test','http://127.0.0.1:9',usage=ProviderUsage(self.path/'missing')))
         with patch.object(provider,'_generate') as transport:
-            with self.assertRaises(OpenAICompatibleError):provider.generate(SimpleNamespace(web_search=False))
+            with self.assertRaises(OpenAICompatibleError):provider.generate(SimpleNamespace(web_search=False,model='synthetic'))
             transport.assert_not_called()
 
     def test_direct_construction_cannot_bypass_default_policy(self):
@@ -31,9 +31,9 @@ class ProviderAdapterTests(unittest.TestCase):
             for attempt in range(2):
                 provider=OpenAICompatibleProvider(OpenAICompatibleConfig('test','http://127.0.0.1:9'))
                 with patch.object(provider,'_generate',return_value='synthetic') as transport:
-                    if attempt==0:self.assertEqual(provider.generate(SimpleNamespace(web_search=False)),'synthetic')
+                    if attempt==0:self.assertEqual(provider.generate(SimpleNamespace(web_search=False,model='synthetic')),'synthetic')
                     else:
-                        with self.assertRaises(OpenAICompatibleError):provider.generate(SimpleNamespace(web_search=False))
+                        with self.assertRaises(OpenAICompatibleError):provider.generate(SimpleNamespace(web_search=False,model='synthetic'))
                         transport.assert_not_called()
 
     def test_missing_accounting_blocks_diagnostic_transport(self):

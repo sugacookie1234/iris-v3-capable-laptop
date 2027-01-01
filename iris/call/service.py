@@ -161,9 +161,10 @@ class CallServer(ThreadingHTTPServer):
             return self._speak(text)
         if not self.settings.get("IRIS_FISH_API_KEY") or str(self.settings.get("IRIS_TTS_PROVIDER", "")).lower() == "device":
             return None
-        from iris.desktop.server import voice_request
-        try:
-            with urllib.request.urlopen(voice_request(self.settings, text), timeout=30) as response:
+        from iris.desktop.server import voice_cost, voice_request
+        from iris.usage import default_usage
+        try:  # a ledger or free-only refusal is a ValueError: the phone then uses its own voice
+            with default_usage().reserve("fish_tts", voice_cost(self.settings)), urllib.request.urlopen(voice_request(self.settings, text), timeout=30) as response:
                 data = response.read(4 * 1024 * 1024)
             return data if data[:1] not in (b"{", b"[") else None
         except (urllib.error.URLError, OSError, ValueError):

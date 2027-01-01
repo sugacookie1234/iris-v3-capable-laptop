@@ -150,7 +150,7 @@ class MeasuredFakeProvider:
             self.attempts.append(record)
         started = self.clock()
         try:
-            with self.ledger.reserve('model'):
+            with self.ledger.reserve('model', 'free'):
                 # This adapter deliberately cannot contact a provider.
                 ordinary = 'response_text' in self.fixture
                 payload = {} if ordinary else json.loads(request.messages[-1].content)

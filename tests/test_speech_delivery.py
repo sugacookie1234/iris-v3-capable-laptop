@@ -131,6 +131,6 @@ def setUpModule():
     from iris.usage import ProviderUsage
     temporary=tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(temporary.cleanup)
-    replacement=patch('iris.usage.default_usage',return_value=ProviderUsage(Path(temporary.name)/'usage.sqlite3',{'IRIS_PROVIDER_LIMIT_HOUR':'10000','IRIS_PROVIDER_LIMIT_DAY':'10000','IRIS_PROVIDER_LIMIT_SESSION':'10000'}))
+    replacement=patch('iris.usage.default_usage',return_value=ProviderUsage(Path(temporary.name)/'usage.sqlite3',{'IRIS_PROVIDER_LIMIT_HOUR':'10000','IRIS_PROVIDER_LIMIT_DAY':'10000','IRIS_PROVIDER_LIMIT_SESSION':'10000','IRIS_FREE_PROVIDERS':'example.invalid,api.groq.com,fast.invalid,deep.invalid,chairman.invalid,provider.invalid'}))
     replacement.start()
     unittest.addModuleCleanup(replacement.stop)

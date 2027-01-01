@@ -23,15 +23,19 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _fish_transcribe(settings, audio):
-    from iris.usage import default_usage, ProviderLimitError
+    from iris.usage import default_usage, ProviderLimitError, SpendingBlocked
     from iris.security.guard import LockdownActive, ensure_not_locked
     try:
         ensure_not_locked('Fish Audio (speech recognition)')
     except LockdownActive as locked:
         raise FishRecognitionError(str(locked)) from None  # falls back to local Whisper
+    if not settings.get('IRIS_FISH_API_KEY', '').strip():
+        raise FishRecognitionError('No Fish Audio key is configured.')
     try:
-        with default_usage().reserve("fish_asr"):
+        with default_usage().reserve("fish_asr", "metered"):
             return _fish_transcribe_reserved(settings, audio)
+    except SpendingBlocked:
+        raise FishRecognitionError("Free-only: speech is recognised on this laptop.") from None
     except ProviderLimitError:
         raise FishRecognitionError("Local speech-provider request budget reached. No cloud request was sent.") from None
 
