@@ -254,7 +254,7 @@ def register_jobs(registry, data_dir=None):
         name="jobs_search",
         description=("Search current remote job openings (Remotive listings, refreshed at most every 6 hours; the "
                      "search runs on the laptop). Results include the link to apply; credit Remotive."),
-        authority=AuthorityLevel.GREEN, reversible=True, side_effects=(), required_permissions=("jobs.read",),
+        authority=AuthorityLevel.GREEN, reversible=True, side_effects=(), required_permissions=("jobs.read",), outside_text="job adverts",
         timeout=45, arguments=(
             ToolArgument("query", "Words that must all appear, e.g. 'python intern' or 'data analyst'.",
                          ArgumentType.STRING, False),

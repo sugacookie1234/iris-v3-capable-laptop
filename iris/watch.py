@@ -277,7 +277,7 @@ def register_watch(registry, path=None):
         partial(_create, str(store.path)), prepare=_prepare)
     registry.register(ToolSpec(
         name="watch_list", description="List what IRIS is watching for and recent watch events.",
-        authority=AuthorityLevel.GREEN, reversible=True, side_effects=(), required_permissions=("watch.read",),
+        authority=AuthorityLevel.GREEN, reversible=True, side_effects=(), required_permissions=("watch.read",), outside_text="your email",
         timeout=10, local_only=True), partial(_list, str(store.path)))
     registry.register(ToolSpec(
         name="watch_stop", description="Stop a watch by its id from watch_list.",

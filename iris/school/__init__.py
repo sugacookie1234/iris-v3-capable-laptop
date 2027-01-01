@@ -91,7 +91,7 @@ def register_school(registry, settings) -> None:
 
     def spec(name, description):
         return ToolSpec(name=name, description=description, authority=AuthorityLevel.GREEN, reversible=True,
-                        side_effects=(), required_permissions=("school.read",), timeout=60, arguments=())
+                        side_effects=(), required_permissions=("school.read",), outside_text="your school sites", timeout=60, arguments=())
 
     for name, site, description in (
             ("school_moodle_deadlines", "moodle", "Read upcoming Moodle assignments, quizzes and due dates."),

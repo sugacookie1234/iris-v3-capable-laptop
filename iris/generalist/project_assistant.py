@@ -204,7 +204,7 @@ class ProjectAssistant:
         root=selected_root(self.root)
         registry=ToolRegistry()
         registry.register(ToolSpec('project_inspect','Read the selected project snapshot',AuthorityLevel.YELLOW,True,(),('project.inspect',),20,
-            (ToolArgument('documents','Explicit relative documentation paths',ArgumentType.STRING),),True),
+            (ToolArgument('documents','Explicit relative documentation paths',ArgumentType.STRING),),True,'your project files'),
             partial(inspect_project,str(root)),verify=partial(verify_inspection,str(root)))
         executor=ToolExecutor(registry);executor.observer=self.runtime.action_history
         self.runtime.action_history.register(executor.specifications())

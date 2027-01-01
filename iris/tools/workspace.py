@@ -214,14 +214,14 @@ def workspace_registry(root_path: str):
     registry.register(ToolSpec(
         name="workspace_list", description="List visible files and directories under the configured workspace root.",
         authority=AuthorityLevel.GREEN, reversible=True, side_effects=(),
-        required_permissions=("workspace.read",), timeout=30.0,
+        required_permissions=("workspace.read",), outside_text="your files", timeout=30.0,
         arguments=(ToolArgument("path", "Relative directory path; use . for root.", ArgumentType.STRING, False),),
         local_only=True,
     ), partial(list_files, str(root)))
     registry.register(ToolSpec(
         name="workspace_read", description="Read a bounded UTF-8 text file under the configured workspace root.",
         authority=AuthorityLevel.GREEN, reversible=True, side_effects=(),
-        required_permissions=("workspace.read",), timeout=30.0,
+        required_permissions=("workspace.read",), outside_text="your files", timeout=30.0,
         arguments=(ToolArgument("path", "Relative file path under the workspace root.", ArgumentType.STRING),
                    ToolArgument("max_chars", "Maximum returned characters (1 to 16000).", ArgumentType.INTEGER, False)),
         local_only=True,

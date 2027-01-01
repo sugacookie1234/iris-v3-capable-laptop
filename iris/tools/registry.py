@@ -29,6 +29,8 @@ class ToolRegistry:
             raise ValueError("Invalid authority, reversibility, or local-only classification.")
         if spec.authority == AuthorityLevel.GREEN and not spec.reversible:
             raise ValueError("GREEN tools must be reversible.")
+        if type(spec.outside_text) is not str or len(spec.outside_text) > 60:
+            raise ValueError("outside_text must be a short source name.")
         if type(spec.timeout) not in (int, float) or not math.isfinite(spec.timeout) or spec.timeout <= 0:
             raise ValueError("Timeout must be positive and finite.")
         for entries in (spec.side_effects, spec.required_permissions):

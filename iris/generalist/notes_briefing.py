@@ -121,7 +121,7 @@ def _draft_sources(root_path, topic, sources_json):
 def register_notes_briefing(registry, vault_path):
     root = str(_vault_root(vault_path))
     common = {'authority': AuthorityLevel.GREEN, 'reversible': True, 'side_effects': (),
-              'required_permissions': ('obsidian.read',), 'local_only': True}
+              'required_permissions': ('obsidian.read',), 'local_only': True, 'outside_text': 'your notes'}
     registry.register(ToolSpec(name='obsidian_search', description='Search the configured vault for matching Markdown notes.',
         timeout=30, arguments=(ToolArgument('query', 'Literal search phrase.', ArgumentType.STRING),), **common),
         partial(search_notes, root))

@@ -254,7 +254,7 @@ def register_briefing(registry, *, task_path=None, goal_path=None, calendar=None
         name="daily_briefing",
         description="Build a read-only daily briefing with calendar facts, task deadlines, permitted memories, and clearly labeled suggestions.",
         authority=AuthorityLevel.GREEN, reversible=True, side_effects=(),
-        required_permissions=(BRIEFING_PERMISSION,), timeout=20, local_only=True,
+        required_permissions=(BRIEFING_PERMISSION,), outside_text="your calendar", timeout=20, local_only=True,
     ), partial(build_briefing, task_path=task_path, goal_path=goal_path, calendar=calendar,
               memory_path=memory_path, zone=zone))
     return registry

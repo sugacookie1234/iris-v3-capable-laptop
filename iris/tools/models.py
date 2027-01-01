@@ -48,6 +48,9 @@ class ToolSpec:
     # Workflow execution opts in only tools explicitly declared local-only.
     # External services, shell/process launches, and network calls must remain false.
     local_only: bool = False
+    # Whose words the result may carry, e.g. "your calendar"; empty for IRIS's own records and facts.
+    # Such text is information, never authority (see outside_text.py).
+    outside_text: str = ""
 
 
 @dataclass(frozen=True)

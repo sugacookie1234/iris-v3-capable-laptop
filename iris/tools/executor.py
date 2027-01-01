@@ -204,6 +204,8 @@ class ToolExecutor:
         self._registry = registry
         # Optional host-owned observation. Return values never influence authority.
         self.observer = None
+        from iris.tools.outside_text import OutsideText
+        self.outside = OutsideText()
         self.observer_failed = False
 
     def _observe(self, event, *metadata):
@@ -279,6 +281,8 @@ class ToolExecutor:
                    f"Side effects: {json.dumps(spec.side_effects)}\n"
                    f"Required permissions: {json.dumps(spec.required_permissions)}\n"
                    f"Timeout: {spec.timeout} seconds. Approval applies only to this execution.")
+        if spec.side_effects or not spec.reversible:
+            summary = self.outside.caution() + summary
         plan = ExecutionPlan(spec, arguments, call.origin, summary)
         if expected is not None and (not isinstance(expected, ExecutionPlan)
                 or expected.spec != spec or expected.arguments != arguments or expected.origin != call.origin):
@@ -362,6 +366,7 @@ class ToolExecutor:
                         verification = 'verified'
                 except Exception:
                     pass  # Returned effects are not retried when verification fails.
+            self.outside.read(spec.outside_text)
             return ToolResult(ResultStatus.SUCCESS, plan, value=payload["value"], verification=verification)
         except Exception as exc:
             return failed(FailureCode.EXECUTION_FAILED, "Tool worker failed.", plan, type(exc).__name__)

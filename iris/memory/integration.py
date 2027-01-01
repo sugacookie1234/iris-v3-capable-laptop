@@ -67,6 +67,10 @@ def respond_with_memory(
     candidate = obsidian if obsidian is not None else getattr(brain, "_obsidian_knowledge", None)
     knowledge = candidate if include_knowledge and isinstance(candidate, ObsidianKnowledgeAdapter) else None
     context = assemble_reasoning_context(memory_store, latest_message, obsidian=knowledge)
+    if getattr(context, 'sources', ()):  # note excerpts joined this request without a tool call
+        outside = getattr(getattr(brain, "_tool_executor", None), "outside", None)
+        if outside is not None:
+            outside.read("your notes")
     kwargs = {"history": tuple(history)}
     if working_context is not None:
         kwargs['working_context'] = working_context
