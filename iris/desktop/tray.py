@@ -42,8 +42,9 @@ class StartupRegistration:
 class DesktopTray:
     """Created from before_show; all callbacks run on the WinForms UI thread."""
 
-    def __init__(self, native, forms, drawing, startup):
+    def __init__(self, native, forms, drawing, startup, closing=None):
         self.native, self.forms, self.startup = native, forms, startup
+        self.closing = closing or (lambda reason: None)  # records why IRIS is about to stop
         self.exiting = False
         self.disposed = False
         self.menu = forms.ContextMenuStrip()
@@ -82,6 +83,12 @@ class DesktopTray:
         if not self.exiting and not self.disposed and event.CloseReason == self.forms.CloseReason.UserClosing:
             event.Cancel = True
             self.native.Hide()
+            return
+        reasons = self.forms.CloseReason
+        self.closing('quit' if self.exiting else
+                     'windows_closing' if event.CloseReason == getattr(reasons, 'WindowsShutDown', None) else
+                     'task_manager' if event.CloseReason == getattr(reasons, 'TaskManagerClosing', None) else
+                     'window_closed')
 
     def quit(self, sender=None, event=None):
         if self.disposed:
@@ -109,7 +116,7 @@ class DesktopTray:
         self.menu.Dispose()
 
 
-def install_tray(window, root):
+def install_tray(window, root, closing=None):
     # pythonnet and these assemblies are already initialized by pywebview.
     import sys
     import System.Drawing as drawing
@@ -117,4 +124,4 @@ def install_tray(window, root):
     executable = Path(root) / '.venv' / 'Scripts' / 'pythonw.exe'
     if not executable.is_file():
         executable = Path(sys.executable).with_name('pythonw.exe')
-    return DesktopTray(window.native, forms, drawing, StartupRegistration(root, executable))
+    return DesktopTray(window.native, forms, drawing, StartupRegistration(root, executable), closing)

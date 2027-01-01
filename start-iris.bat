@@ -7,4 +7,4 @@ if not exist ".venv\Scripts\python.exe" (
   pause
   exit /b 1
 )
-start "" ".venv\Scripts\pythonw.exe" -m iris.desktop.app
+start "" ".venv\Scripts\pythonw.exe" run-iris.pyw

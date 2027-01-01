@@ -11,6 +11,25 @@ class AlreadyRunning(RuntimeError):
     pass
 
 
+def running(root):
+    """Whether an IRIS window or browser launcher holds this checkout now (asks Windows, starts nothing)."""
+    if os.name != 'nt':
+        try:
+            with instance_guard(root):
+                return False
+        except AlreadyRunning:
+            return True
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.OpenMutexW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    identifier = hashlib.sha256(str(Path(root).resolve()).lower().encode()).hexdigest()[:24]
+    handle = kernel.OpenMutexW(0x00100000, False, 'Local\\IRIS-' + identifier)  # SYNCHRONIZE
+    if handle:
+        kernel.CloseHandle(handle)
+    return bool(handle)
+
+
 @contextmanager
 def instance_guard(root):
     root = Path(root).resolve()

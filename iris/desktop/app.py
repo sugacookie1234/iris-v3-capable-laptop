@@ -69,6 +69,40 @@ def allow_visual_activation(window):
     set_style(handle,-20,style & ~0x08000000)
 
 
+class DisplayLost(RuntimeError):
+    """The WebView2 browser process ended, so the window can no longer show anything."""
+
+
+MAX_PAGE_RELOADS = 3
+
+
+def watch_display(window, lost):
+    """Reload the page if only its renderer died; report the display as lost if WebView2 itself did.
+
+    Without this the window stays blank while the server behind it runs on, and nothing records it.
+    """
+    control = window.native.webview
+    reloads = []
+
+    def failed(sender, event):
+        kind = str(event.ProcessFailedKind)
+        LOG.warning('Display process failed: %s', kind)
+        if kind == 'BrowserProcessExited':
+            lost()
+        elif kind == 'RenderProcessExited':
+            reloads.append(1)
+            if len(reloads) > MAX_PAGE_RELOADS:
+                lost()
+            else:
+                sender.Reload()
+
+    def initialised(sender, event):
+        if event.IsSuccess:
+            control.CoreWebView2.ProcessFailed += failed
+
+    control.CoreWebView2InitializationCompleted += initialised
+
+
 def warm_up():
     """Do the slow first-use work in the background, so the owner's first request does not wait for it."""
     try:  # memory search: loading it added 5 to 7 s to the first reply (measured 2026-12-30)
@@ -85,7 +119,7 @@ def warm_up():
         LOG.info('App list loads on first use instead: %s', type(exc).__name__)
 
 
-def run_window(webview, runtime, port=8766):
+def run_window(webview, runtime, port=8766, lifecycle=None):
     """Keep server ownership explicit; no browser is opened and no orphan remains."""
     server = None
     for candidate in range(port, min(port + 10, 65536)):
@@ -104,6 +138,17 @@ def run_window(webview, runtime, port=8766):
     previous_open = webbrowser.open
     tray = None
     visual_controller = None
+    display_lost = threading.Event()
+
+    def closing(reason):
+        if lifecycle is not None:
+            lifecycle.stopping('display_lost' if display_lost.is_set() else reason)
+
+    def loaded():
+        LOG.info('IRIS desktop interface loaded on port %s', server.server_address[1])
+        if lifecycle is not None:
+            lifecycle.ready()
+
     try:
         url = f'http://127.0.0.1:{server.server_address[1]}/'
         # pywebview delegates target=_blank links to this function. Replace it
@@ -147,14 +192,25 @@ def run_window(webview, runtime, port=8766):
             guard_navigation(window, url)
             window.native.FormClosed += lambda sender,event: visual_controller.shutdown_on_ui()
             try:
-                tray = install_tray(window, ROOT)
+                tray = install_tray(window, ROOT, closing)
             except Exception as exc:
                 # Without a usable tray, preserve the ordinary close-to-exit
                 # behavior rather than hiding a window the user cannot reopen.
                 LOG.warning('Tray unavailable; closing the window exits IRIS: %s', type(exc).__name__)
 
+            def lost():
+                display_lost.set()
+                if tray is not None:
+                    tray.quit()
+                else:
+                    window.native.Close()
+            try:
+                watch_display(window, lost)
+            except Exception as exc:
+                LOG.warning('Display watch unavailable: %s', type(exc).__name__)
+
         window.events.before_show += prepare_window
-        window.events.loaded += lambda: LOG.info('IRIS desktop interface loaded on port %s', server.server_address[1])
+        window.events.loaded += loaded
         try:  # fresh single-use tool workers, started ahead so lookups do not wait ~0.5 s each
             from iris.tools.executor import _SPARE
             _SPARE.activate()
@@ -182,6 +238,8 @@ def run_window(webview, runtime, port=8766):
         server.server_close()
         thread.join(timeout=3)
         LOG.info('IRIS desktop stopped')
+    if display_lost.is_set():
+        raise DisplayLost('WebView2 stopped')
 
 
 def notify_error(message):
@@ -204,15 +262,27 @@ def main(argv=None):
     logging.basicConfig(filename=local / 'desktop.log', level=logging.INFO,
                         format='%(asctime)s %(levelname)s %(message)s')
     logging.getLogger('pywebview').setLevel(logging.ERROR)
+    lifecycle = None
     try:
         with single_instance():
+            from iris.desktop.lifecycle import Lifecycle
+            lifecycle = Lifecycle(local)
+            lifecycle.start()
             import webview
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('IRIS.CapableLaptop.3')
-            run_window(webview, DesktopRuntime(), args.port)
+            runtime = DesktopRuntime()
+            runtime.lifecycle = lifecycle
+            run_window(webview, runtime, args.port, lifecycle)
+            lifecycle.stopped()
     except AlreadyRunning as exc:
         notify_error('IRIS is already running. Open it from its icon in the Windows notification area or taskbar.')
         return 0
+    except DisplayLost as exc:
+        lifecycle.failed(type(exc).__name__, 'display_lost')
+        return 3  # the supervisor restarts IRIS; there is no window left to explain it in
     except Exception as exc:
+        if lifecycle is not None:
+            lifecycle.failed(type(exc).__name__)
         # Log the category, not provider responses/configuration or credentials.
         LOG.error('Desktop startup failed: %s', type(exc).__name__)
         notify_error('IRIS could not open its desktop window. Run setup.bat to update dependencies.\n\n'

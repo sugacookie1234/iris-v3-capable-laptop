@@ -26,7 +26,7 @@ class SupervisorTests(unittest.TestCase):
         plan = list(runs)
         self.started = 0
 
-        def run():
+        def run(*_):
             self.started += 1
             code, uptime = plan.pop(0)
             self.clock.now += uptime
