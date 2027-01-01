@@ -971,3 +971,8 @@ First message after a start: the memory-search model loaded on first use. `warm_
 - Code: `iris/voice/wake_word.py` (scorer, 44.1 to 16 kHz resampling, own thread, about one second of audio in memory only), `iris/desktop/clap_listener.py` (same microphone stream; a detection counts exactly like a double clap; paused while IRIS is busy or speaking). On when the verified models are present; `IRIS_WAKE_WORD=off` disables. Works while double-clap standby is on.
 - Checked: Windows offline voice "Hey Jarvis" scores 0.998; "Hey there, what is the weather like today?" 0.001; "Iris, open Moodle please" 0.000.
 - Tests: `tests/test_wake_word.py` (hand-off, paused while busy, close, verified-files switch, real models on synthetic speech). Not yet tried with the owner's voice and microphone; false wakes per hour not yet measured.
+
+## M7.1 stabilisation (31 December 2026)
+
+Lifecycle records, one rule for text other people wrote, fuller backups, free-only spending and live capability answers.
+Evidence, limits and what is still unproven: [M71-STABILISATION.md](M71-STABILISATION.md).
