@@ -29,14 +29,22 @@ function AppPaths($app) {
         return $paths
     }
     if($app -eq 'calculator') {
-        $package=Get-AppxPackage -Name Microsoft.WindowsCalculator | Where-Object {$_.PublisherId -eq '8wekyb3d8bbwe'}
-        return @($package | ForEach-Object {Join-Path $_.InstallLocation 'CalculatorApp.exe'})
+        # Looked up once per call: the identity is checked before every button, and each lookup takes 0.6 s.
+        if($null -eq $script:calculator){
+            $package=Get-AppxPackage -Name Microsoft.WindowsCalculator | Where-Object {$_.PublisherId -eq '8wekyb3d8bbwe'}
+            $script:calculator=@($package | ForEach-Object {Join-Path $_.InstallLocation 'CalculatorApp.exe'})
+        }
+        return $script:calculator
     }
     throw 'App not allowed.'
 }
-function FindApp($app) {
-    $paths=@(AppPaths $app)
-    $processes=@(Get-Process | Where-Object {try {$paths -contains $_.Path} catch {$false}})
+# By name first: reading the path of every process took most of the 5 s limit on a slow laptop.
+function AppProcesses($app,$paths) {
+    $names=@($paths | ForEach-Object {[IO.Path]::GetFileNameWithoutExtension($_)} | Sort-Object -Unique)
+    @(Get-Process -Name $names -ErrorAction SilentlyContinue | Where-Object {try {$paths -contains $_.Path} catch {$false}})
+}
+function FindApp($app,$paths,$processes) {
+    if($processes.Count -eq 0){return @()}
     $result=@()
     $windows=$A::RootElement.FindAll($T::Children,[System.Windows.Automation.Condition]::TrueCondition)
     foreach($w in $windows) {
@@ -119,8 +127,8 @@ function ExplorerWindows {
 switch($request.operation) {
     'discover' {
         $paths=@(AppPaths $request.app)
-        $running=@(Get-Process | Where-Object {try {$paths -contains $_.Path} catch {$false}} | ForEach-Object {[int]$_.Id})
-        $result=@{windows=@(FindApp $request.app);running=$running}
+        $processes=@(AppProcesses $request.app $paths)
+        $result=@{windows=@(FindApp $request.app $paths $processes);running=@($processes | ForEach-Object {[int]$_.Id})}
     }
     'document' {
         $d=Document $request.identity $request.filename

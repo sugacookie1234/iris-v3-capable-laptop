@@ -118,7 +118,7 @@ class WindowsAutomation:
         if discovered['windows'] or discovered.get('running'):
             raise UnsupportedTarget('Close Calculator yourself before this disposable calculation; existing sessions are not modified.')
         self.launch('calculator')
-        for _ in range(3):
+        for _ in range(6):  # each look takes 2 to 3 s here; the tool's own limit still applies
             rows=self.call('discover',app='calculator')['windows']
             if len(rows)==1:return rows[0]['identity']
             if len(rows)>1:break
