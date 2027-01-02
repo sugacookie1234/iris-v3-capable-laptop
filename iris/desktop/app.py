@@ -103,8 +103,26 @@ def watch_display(window, lost):
     control.CoreWebView2InitializationCompleted += initialised
 
 
-def warm_up():
+def free_memory_mb():
+    """What Windows can still hand out (memory plus page file)."""
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [('size', ctypes.c_ulong), ('load', ctypes.c_ulong)] + [
+            (name, ctypes.c_ulonglong) for name in ('total', 'free', 'commit', 'commit_free', 'virtual', 'virtual_free', 'extended')]
+    status = Status(size=ctypes.sizeof(Status))
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+    return status.commit_free >> 20
+
+
+def warm_up(settings=None):
     """Do the slow first-use work in the background, so the owner's first request does not wait for it."""
+    try:  # speech recognition on this laptop, unless the owner has approved the cloud one
+        from iris.desktop.recognition import warm_up as warm_speech
+        if settings is not None:
+            warm_speech(settings, free_memory_mb())
+    except Exception as exc:
+        LOG.info('Speech recognition loads on first use instead: %s', type(exc).__name__)
     try:  # memory search: loading it added 5 to 7 s to the first reply (measured 2026-12-30)
         from iris.memory.embeddings import get_embedder
         embedder = get_embedder()
@@ -216,7 +234,7 @@ def run_window(webview, runtime, port=8766, lifecycle=None):
             _SPARE.activate()
         except Exception:
             LOG.info('Tool worker pre-start unavailable; tools start on demand.')
-        threading.Thread(target=warm_up, name='iris-warm-up', daemon=True).start()
+        threading.Thread(target=warm_up, args=(getattr(runtime, 'settings', None),), name='iris-warm-up', daemon=True).start()
         webview.start(gui='edgechromium', debug=False, private_mode=False,
                       storage_path=str(Path(runtime.data_dir) / 'webview'))
     finally:

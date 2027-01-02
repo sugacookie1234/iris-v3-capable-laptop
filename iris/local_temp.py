@@ -29,3 +29,5 @@ def persistent_caches(root: Path = ROOT) -> None:
     """Enable on-disk caches under `.local`. Called only by real launches (`__main__`),
     never by code that tests import, so test runs cannot write to the owner's data."""
     os.environ.setdefault('IRIS_EMBEDDING_CACHE', str(Path(root) / '.local' / 'note_embeddings.sqlite3'))
+    # numpy's maths library reserves about 30 MB for each processor thread as it loads; IRIS only needs one.
+    os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')

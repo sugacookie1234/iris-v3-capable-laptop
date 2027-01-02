@@ -31,7 +31,7 @@ def child(folder):
     from iris.desktop.runtime import DesktopRuntime
     app.ROOT = Path(folder)
     app.DesktopRuntime = lambda: DesktopRuntime(settings, data_dir=Path(folder) / '.local')
-    app.warm_up = lambda: None
+    app.warm_up = lambda settings=None: None
     app.notify_error = lambda message: (Path(folder) / 'message.txt').write_text(message, encoding='utf-8')
     real = app.install_tray
 

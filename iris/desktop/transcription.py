@@ -10,6 +10,13 @@ from iris.desktop.speech_config import model_path, speech_options
 from iris.desktop.speech_guard import has_speech, accepted_text, confident_segment
 
 MAX_AUDIO_BYTES = 1100000
+# Read when the engine first loads. Intel's maths library reserved 2.2 GB for the small model on the owner's 8 GB
+# laptop; the engine's other one needs 0.4 GB at the same speed (measured 2027-01-01).
+os.environ.setdefault('CT2_USE_MKL', '0')
+# Whisper always analyses 30 s, and on a laptop processor that is nearly all of the wait. A spoken request is a few
+# seconds, so only the recorded part plus a margin is analysed. Too small a margin makes it invent or repeat words.
+MARGIN_FRAMES = 500  # 100 frames are one second
+MIN_FRAMES = 800
 _lock = threading.Lock()
 _model = None
 _model_key = None
@@ -21,6 +28,16 @@ _status = {'engine': 'faster-whisper', 'model': None, 'device': 'not loaded',
 
 def speech_status():
     return dict(_status)
+
+
+def _out_of_memory(error):
+    return isinstance(error, MemoryError) or 'allocat' in str(error).lower()
+
+
+def warm_up(settings):
+    """Load the model before the first spoken request. Waits its turn; a request made meanwhile waits for it."""
+    with _lock:
+        _load_model(settings)
 
 
 def _prepare_gpu_libraries():
@@ -35,6 +52,27 @@ def _prepare_gpu_libraries():
         for filename in ('cublasLt64_12.dll', 'cublas64_12.dll'):
             _dll_handles.append(ctypes.WinDLL(str(directory / filename)))
     _gpu_libraries_ready = True
+
+
+def _recorded_part(features, full=False):
+    """The features without most of the empty padding that fills them up to 30 s."""
+    import numpy as np
+    if full or getattr(features, 'ndim', 0) < 2:
+        return features
+    used = np.flatnonzero(np.any(features.reshape(-1, features.shape[-1]) != 0, axis=0))
+    length = max(MIN_FRAMES, (int(used[-1]) + 1 if len(used) else 0) + MARGIN_FRAMES)
+    return features[..., :length + length % 2]
+
+
+def _laptop_model(path, **options):
+    from faster_whisper import WhisperModel
+
+    class RequestModel(WhisperModel):
+        full_window = False
+
+        def encode(self, features):
+            return super().encode(_recorded_part(features, self.full_window))
+    return RequestModel(path, **options)
 
 
 def _load_model(settings, force_cpu=False, fallback_reason=None):
@@ -73,12 +111,14 @@ def _load_model(settings, force_cpu=False, fallback_reason=None):
     _status = {'engine': 'faster-whisper', 'model': name, 'device': 'not loaded',
                'compute_type': None, 'fallback': reason}
     try:
-        loaded = WhisperModel(str(path), device=device, compute_type=compute,
-                              local_files_only=True, num_workers=1)
-    except (RuntimeError, OSError):
+        build = _laptop_model if device == 'cpu' and isinstance(WhisperModel, type) else WhisperModel
+        loaded = build(str(path), device=device, compute_type=compute, local_files_only=True, num_workers=1)
+    except (RuntimeError, OSError, MemoryError) as error:
         if requested == 'auto' and device == 'cuda':
             return _load_model(settings, force_cpu=True,
                                fallback_reason='NVIDIA model loading failed; using CPU. Check driver, libraries and available GPU memory.')
+        if _out_of_memory(error):
+            raise ValueError('There is not enough free memory to recognise speech on this laptop. Close a few programs and try again. Typing still works.') from None
         raise ValueError('Whisper model could not load. Run setup.bat to check the model and device; try auto/CPU if NVIDIA is unavailable.') from None
     _model, _model_key = loaded, key
     _status = {'engine': 'faster-whisper', 'model': name, 'device': device,
@@ -87,6 +127,18 @@ def _load_model(settings, force_cpu=False, fallback_reason=None):
 
 
 def _recognize(model, audio, language):
+    text = _decode(model, audio, language)
+    if text is None and getattr(model, 'full_window', None) is False:
+        model.full_window = True  # unsure with the short window: give it the full one, as before, and take that answer
+        try:
+            text = _decode(model, audio, language)
+        finally:
+            model.full_window = False
+    return accepted_text(text or '', language, None)
+
+
+def _decode(model, audio, language):
+    """The words, or None when any part was too uncertain to act on."""
     # Inference runs in the segment iterator, so consume it inside the retry boundary.
     segments, info = model.transcribe(io.BytesIO(audio), language=None if language == 'auto' else language,
         beam_size=5, temperature=0.0, vad_filter=True,
@@ -109,7 +161,7 @@ def _recognize(model, audio, language):
         else:
             pieces.append(segment.text.strip())
     if None in pieces:
-        return ''
+        return None
     return accepted_text(' '.join(pieces), language, getattr(info, 'language', None))
 
 
@@ -131,7 +183,7 @@ def validate_audio(audio, content_type):
 def transcribe(settings, audio, content_type):
     _, requested, language = speech_options(settings)
     validate_audio(audio, content_type)
-    if not _lock.acquire(blocking=False):
+    if not _lock.acquire(timeout=30):  # the model may still be loading just after IRIS starts
         raise ValueError('IRIS is transcribing another recording. Try again shortly.')
     try:
         if not has_speech(audio):

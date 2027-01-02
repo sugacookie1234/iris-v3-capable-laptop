@@ -77,6 +77,28 @@ def _fish_transcribe_reserved(settings, audio):
         raise FishRecognitionError('Fish Audio returned an invalid transcript.') from None
 
 
+def runs_on_laptop(settings):
+    """Whether the next spoken request will be recognised here rather than by the paid cloud service."""
+    from iris.spending import approvals
+    from iris.usage import default_usage
+    if settings.get('IRIS_STT_PROVIDER', 'fish').strip().lower() == 'local' or not settings.get('IRIS_FISH_API_KEY', '').strip():
+        return True
+    try:
+        return not any(row['category'] == 'fish_asr' and row['left'] for row in approvals(default_usage()))
+    except ValueError:
+        return True
+
+
+def warm_up(settings, free_mb):
+    """Load local recognition while there is room. Loading briefly needs about 1.5 GB, far more than it keeps."""
+    global _status
+    if not runs_on_laptop(settings) or free_mb < 2500:
+        return False
+    local.warm_up(settings)
+    _status = local.speech_status()
+    return True
+
+
 def speech_status(settings=None):
     status = dict(_status)
     if settings is not None:

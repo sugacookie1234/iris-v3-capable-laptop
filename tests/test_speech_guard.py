@@ -68,5 +68,26 @@ class RealSpeechGuardTests(unittest.TestCase):
         self.assertNotIn('private-path', str(error.exception))
 
 
+class LowMemoryTests(unittest.TestCase):
+    def test_low_memory_is_named_and_can_be_retried(self):
+        from iris.desktop import transcription
+        for error in (RuntimeError('mkl_malloc: failed to allocate memory'), MemoryError()):
+            with patch.object(transcription, '_model', None), patch.object(transcription, '_model_key', None), \
+                    patch.object(transcription, 'model_path') as folder, patch('faster_whisper.WhisperModel', side_effect=error):
+                folder.return_value.__truediv__.return_value.is_file.return_value = True
+                with self.assertRaisesRegex(ValueError, 'not enough free memory'):
+                    transcription._load_model({'IRIS_STT_MODEL': 'small.en', 'IRIS_STT_DEVICE': 'cpu'})
+                self.assertIsNone(transcription._model)
+
+    def test_speech_is_loaded_early_only_when_it_runs_here_and_there_is_room(self):
+        from iris.desktop import recognition
+        with patch.object(recognition.local, 'warm_up') as load:
+            self.assertTrue(recognition.warm_up({'IRIS_STT_PROVIDER': 'local'}, 6000))
+            self.assertFalse(recognition.warm_up({'IRIS_STT_PROVIDER': 'local'}, 900))
+            with patch('iris.spending.approvals', return_value=[{'category': 'fish_asr', 'left': 3}]):
+                self.assertFalse(recognition.warm_up({'IRIS_STT_PROVIDER': 'fish', 'IRIS_FISH_API_KEY': 'synthetic'}, 6000))
+        self.assertEqual(load.call_count, 1)
+
+
 if __name__ == '__main__':
     unittest.main()

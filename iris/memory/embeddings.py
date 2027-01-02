@@ -19,6 +19,7 @@ DEFAULT_MODEL_DIR = ROOT / ".local" / "models" / "all-MiniLM-L6-v2"
 MODEL_ID = "all-MiniLM-L6-v2@1110a243"
 MAX_TOKENS = 256
 DIMENSIONS = 384
+BATCH = 4  # memory use grows with the batch; 32 long notes needed more than a gigabyte (measured 2027-01-01)
 
 _lock = threading.Lock()
 _cached: dict[str, "Embedder | None"] = {}
@@ -35,6 +36,8 @@ class Embedder:
         self._tokenizer.enable_padding()
         options = onnxruntime.SessionOptions()
         options.intra_op_num_threads = max(1, min(4, os.cpu_count() or 1))
+        # The arena keeps the largest working memory it ever needed for as long as IRIS runs; give it back instead.
+        options.enable_cpu_mem_arena = False
         self._session = onnxruntime.InferenceSession(str(model_dir / "onnx" / "model.onnx"), options,
                                                      providers=["CPUExecutionProvider"])
         self._inputs = {item.name for item in self._session.get_inputs()}
@@ -45,6 +48,10 @@ class Embedder:
         np = self._np
         if not texts:
             return np.zeros((0, DIMENSIONS), dtype=np.float32)
+        return np.concatenate([self._embed(texts[start:start + BATCH]) for start in range(0, len(texts), BATCH)])
+
+    def _embed(self, texts: Sequence[str]):
+        np = self._np
         encodings = self._tokenizer.encode_batch([text or " " for text in texts])
         ids = np.array([e.ids for e in encodings], dtype=np.int64)
         mask = np.array([e.attention_mask for e in encodings], dtype=np.int64)
