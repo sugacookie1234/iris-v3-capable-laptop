@@ -81,6 +81,11 @@ class DesktopCommandTests(unittest.TestCase):
         self.assertEqual(self.app.last_route, 'LOCAL')
         self.assertFalse(self.app.turn_lock.locked())
 
+    def test_a_slow_list_of_installed_apps_leaves_the_sentence_to_the_conversation(self):
+        import subprocess
+        with patch('iris.desktop.app_catalog.installed',side_effect=subprocess.TimeoutExpired('powershell.exe',20)):
+            self.assertIsNone(self.commands.handle('Open the second one'))
+
     def test_quotes_negation_extra_steps_and_unknown_programs_do_not_launch(self):
         for text in ['Do not open Chrome', '"open Chrome"', 'My note says open Chrome',
                      'Open Chrome and delete my notes', 'Open powershell', 'Launch cmd.exe',

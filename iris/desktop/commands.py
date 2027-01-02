@@ -227,6 +227,7 @@ class DesktopCommands:
         Returns None when no installed app matches, so ordinary sentences starting with "open"
         still go to the conversation.
         """
+        import subprocess
         from iris.desktop.app_catalog import OwnerApps, installed, match
         owner = OwnerApps(self.data_dir)
         listed = match(spoken, owner.list())
@@ -235,7 +236,7 @@ class DesktopCommands:
         else:
             try:
                 found = match(spoken, installed())
-            except (OSError, ValueError):
+            except (OSError, ValueError, subprocess.SubprocessError):
                 return None
             if not found:
                 return None
