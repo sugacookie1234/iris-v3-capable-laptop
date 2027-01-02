@@ -175,15 +175,17 @@ class DesktopCommands:
             if command in {'daily briefing', 'give me my daily briefing', 'give me a daily briefing',
                            'brief me on my day', 'brief me on today', "what's on my agenda", 'what is on my agenda'}:
                 return self._read('desktop_daily_briefing', self._briefing)
-            if command in {"what's my volume", 'what is my volume', 'what is the system volume', 'check system volume'}:
+            if re.fullmatch(r"(?:what's|what is|check|tell me) (?:my |the )?(?:current )?(?:system |speaker )?volume(?: at| level| set to| right now)?", command):
                 return self._volume()
             if command in {'mute my computer', 'mute system audio', 'mute system volume', 'mute the speakers'}:
                 return self._volume(muted=True)
             if command in {'unmute my computer', 'unmute system audio', 'unmute system volume', 'unmute the speakers'}:
                 return self._volume(muted=False)
-            if command in {'volume up', 'turn the volume up', 'turn volume up', 'volume down', 'turn the volume down', 'turn volume down'}:
+            step = (re.fullmatch(r'(?:turn )?(?:my |the |system )?(?:volume|sound) (up|down)(?: (?:a bit|a little|a little bit|slightly))?', command)
+                    or re.fullmatch(r'turn (up|down) (?:my |the |system )?(?:volume|sound)(?: (?:a bit|a little|a little bit|slightly))?', command))
+            if step:
                 current = self._run('desktop_volume_read')
-                amount = max(0, min(100, current['percent'] + (10 if command.endswith('up') else -10)))
+                amount = max(0, min(100, current['percent'] + (10 if step[1] == 'up' else -10)))
                 return self._volume(percent=amount)
             volume = re.fullmatch(r'(?:set|change|turn) (?:my |the |system )?volume (?:to )?([a-z\d -]+?)(?:\s*(?:%|percent))?', command)
             if volume:

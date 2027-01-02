@@ -11,7 +11,9 @@ def response(command, zone, now=None):
     if command in {"what time it is", "the time", "the current time", "the time right now", "what time is it right now", "what time is it now", "what is the time", "what\'s the time"}:
         command = "what time is it"
     time_queries = {'what time is it', "what's the time right now", 'what is the time right now', 'what time is it in montreal'}
-    date_queries = {"what's today's date", "what is today's date", 'what day is it'}
+    date_queries = {"what's today's date", "what is today's date", 'what day is it', "what's the date", 'what is the date',
+                    "what's the date today", 'what is the date today', 'what day is it today', 'what day is today',
+                    "today's date", 'the date', "what today's date is", 'what day it is'}
     if command not in time_queries | date_queries:
         return None
     selected = 'America/Toronto' if command.endswith('in montreal') else zone

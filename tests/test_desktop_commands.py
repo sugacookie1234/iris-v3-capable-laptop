@@ -128,6 +128,26 @@ class DesktopCommandTests(unittest.TestCase):
             self.assertIn('did not confirm', self.app.chat('Set volume to 20')['reply'])
         self.assertEqual(self.brain.calls, [])
 
+    def test_everyday_volume_wording_stays_local_and_steps_by_ten(self):
+        self.controls.percent = 50
+        for text, percent in (('Turn the volume down a bit', 40), ('turn up the volume a little', 50), ('Turn the sound up', 60),
+                              ('volume down', 50)):
+            self.app.chat(text)
+            self.assertEqual(self.controls.percent, percent, text)
+        for text in ("What's the volume?", 'what is the current volume', 'check the volume level'):
+            self.assertIn('50 percent', self.app.chat(text)['reply'], text)
+        self.assertEqual(self.controls.percent, 50)
+        self.assertEqual(self.brain.calls, [])
+
+    def test_everyday_date_wording_stays_local(self):
+        from datetime import datetime, timezone
+        from iris.desktop.local_time import answer
+        now = datetime(2027, 1, 2, 17, tzinfo=timezone.utc)
+        for text in ("What's the date today?", 'What is the date?', 'What day is it today?', "Tell me today's date"):
+            self.assertIn('Saturday, January 2, 2027', answer(text, 'America/Toronto', now) or '', text)
+        for text in ('what is the date of my exam', "what's the date tomorrow"):
+            self.assertIsNone(answer(text, 'America/Toronto', now), text)
+
     def test_find_stays_in_roots_hides_secret_files_and_has_short_spoken_reply(self):
         (self.root / 'report.md').write_text('Synthetic content', encoding='utf8')
         (self.root / '.report.md').write_text('Hidden', encoding='utf8')
