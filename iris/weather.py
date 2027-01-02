@@ -135,8 +135,10 @@ def forecast(settings, day: str = "today", *, place: str | None = None, now: dat
     if where is None:
         if place:
             return {"status": "unknown_place", "message": f"I could not find a place called {place[:60]!r}."}
-        return {"status": "no_location", "message": "I don't know where you are: Windows location is off and no "
-                "city is set. Turn on location (Settings > Privacy > Location) or add 'City: ...' to About me."}
+        from iris.location import HELP, windows_location
+        return {"status": "no_location", "message": "I don't know where you are, and no city is set. "
+                + HELP.get(windows_location(settings)["state"], HELP["unavailable"])
+                + " Or name a city in your question, or add 'City: ...' to About me."}
     try:
         key = (where["latitude"], where["longitude"])
         cached = _forecast_cache.get(key)

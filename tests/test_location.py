@@ -33,10 +33,10 @@ class WindowsLocationTests(unittest.TestCase):
         self.addCleanup(location.forget)
         self.clock = Clock()
 
-    def ask(self, answer, settings=None):
+    def ask(self, answer, settings=None, blocked=""):
         fake = FakeWindows(answer)
         with mock.patch.object(location.os, "name", "nt"):
-            result = location.windows_location(settings or {}, runner=fake, now=self.clock)
+            result = location.windows_location(settings or {}, runner=fake, now=self.clock, blocked=lambda: blocked)
         return result, fake
 
     def test_granted_gives_rounded_coordinates(self):
@@ -47,6 +47,29 @@ class WindowsLocationTests(unittest.TestCase):
         self.assertEqual(self.ask({"permission": "Denied", "status": "NoData"})[0], {"state": "denied"})
         location.forget()
         self.assertEqual(self.ask({"permission": "Granted", "status": "NoData"})[0], {"state": "unavailable"})
+
+    def test_the_switch_that_is_off_is_named(self):
+        def reader(*off):
+            return lambda root, key: "Deny" if (root, key.endswith("NonPackaged")) in off else "Allow"
+        device, account, apps = ("HKEY_LOCAL_MACHINE", False), ("HKEY_CURRENT_USER", False), ("HKEY_CURRENT_USER", True)
+        with mock.patch.object(location.os, "name", "nt"):
+            for off, state in (((device,), "device_off"), ((account,), "denied"), ((apps,), "apps_off"),
+                               ((device, account, apps), "device_off"), ((), "")):
+                self.assertEqual(location.blocked_by(reader(*off)), state)
+        for state in ("device_off", "denied", "apps_off"):
+            location.forget()
+            self.assertEqual(self.ask({"permission": "Denied"}, blocked=state)[0], {"state": state})
+            self.assertIn(state, location.NOTES)
+            with mock.patch("iris.location.windows_location", return_value={"state": state}):
+                self.assertIn(location.HELP[state], weather.forecast({})["message"])
+
+    def test_turning_location_on_is_noticed_within_seconds(self):
+        self.ask({"permission": "Denied", "status": "NoData"}, blocked="device_off")
+        on = {"permission": "Granted", "latitude": 45.51, "longitude": -73.56}
+        self.clock.now = 5
+        self.assertEqual(self.ask(on)[0], {"state": "device_off"})       # the same reply does not ask twice
+        self.clock.now = location.RETRY_SECONDS + 1
+        self.assertEqual(self.ask(on)[0]["state"], "ok")
 
     def test_off_never_asks_windows(self):
         result, fake = self.ask({"permission": "Granted", "latitude": 1, "longitude": 2}, {"IRIS_LOCATION": "off"})

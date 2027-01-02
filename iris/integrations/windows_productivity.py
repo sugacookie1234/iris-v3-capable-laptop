@@ -65,6 +65,44 @@ PLAIN={'Stale file; create a fresh preview':'the file changed after I showed you
 OPERATORS={'*':'\u00d7','/':'\u00f7','+':'+','-':'\u2212'}
 
 
+_UNITS={w:n for n,w in enumerate('zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen '
+    'seventeen eighteen nineteen'.split())}
+_TENS={w:n*10 for n,w in enumerate('twenty thirty forty fifty sixty seventy eighty ninety'.split(),2)}
+
+
+def number_words(text):
+    """'two hundred and five' -> '205'; None when the words are not exactly one whole number below a million."""
+    def below_hundred(words):
+        if len(words)==1:return _UNITS.get(words[0],_TENS.get(words[0]))
+        if len(words)==2 and words[0] in _TENS and 1<=_UNITS.get(words[1],0)<=9:return _TENS[words[0]]+_UNITS[words[1]]
+        return None
+    def below_thousand(words):
+        if 'hundred' not in words:return below_hundred(words)
+        at=words.index('hundred');rest=words[at+1:]
+        count=1 if words[:at]==['a'] else _UNITS.get(words[0],0) if at==1 else 0
+        if not 1<=count<=9:return None
+        if rest[:1]==['and']:rest=rest[1:] or ['?']
+        more=below_hundred(rest) if rest else 0
+        return None if more is None or (rest and more==0) else count*100+more
+    words=text.lower().replace('-',' ').split()
+    if 'thousand' not in words:value=below_thousand(words) if words else None
+    else:
+        at=words.index('thousand');rest=words[at+1:]
+        count=1 if words[:at]==['a'] else below_thousand(words[:at]) if at else None
+        if rest[:1]==['and']:rest=rest[1:] or ['?']
+        more=below_thousand(rest) if rest else 0
+        value=None if not count or more is None or (rest and more==0) else count*1000+more
+    return None if value is None else str(value)
+
+
+def spoken_sum(text):
+    """A sum said in words, in digits; anything else is returned as it was, for arithmetic() to judge."""
+    parts=re.fullmatch(r'(?i)(.+?) (multiplied by|times|plus|minus|divided by|[x+*/\u00d7\u00f7-]) (.+)',text)
+    if not parts:return text
+    sides=[side if re.search(r'\d',side) else number_words(side) for side in (parts[1],parts[3])]
+    return text if None in sides else f'{sides[0]} {parts[2]} {sides[1]}'
+
+
 def asked_sum(text):
     """The sum in a plain request to use Calculator, or None when it is not one this workflow can do."""
     plain=' '.join(text.strip().rstrip('.!?').split())
@@ -75,7 +113,8 @@ def asked_sum(text):
         or re.fullmatch(r'(?i)(?:work out|calculate|compute|do|check|what is|what\'s) (.+?) (?:in|on|with|using) (?:the |a )?calculator(?: app)?',plain)
         or re.fullmatch(r'(?i)calculate (.+)',plain))
     if not found:return None
-    try:arithmetic(found[1]);return found[1]
+    asked=spoken_sum(found[1])
+    try:arithmetic(asked);return asked
     except ValueError:return None
 
 

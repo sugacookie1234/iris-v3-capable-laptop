@@ -84,3 +84,13 @@ On real windows: Calculator 5.5 to 6.4 s, a new note 7.6 s, an edit 3.6 s, Explo
 - Notes written through Notepad are disposable files. Use "make a note in Obsidian" for anything to keep.
 - Email, school sites and phone calls are not connected. Nothing was tried on the OMEN or on a second computer.
 - The cost check sees a charge only after the provider reports it, so one charged request could happen first.
+
+## Location messages and sums in words (2027-01-01)
+
+- Location: when Windows refuses, IRIS reads (never changes) the three Windows location switches and names the one that is
+  off. A failed lookup is retried after 20 seconds instead of 15 minutes. On the owner's laptop the device-wide switch is off:
+  Windows Settings > Privacy > Location > Change, under "Location for this device is off".
+- Calculator: whole numbers below a million can be said in words ("twelve times seven").
+- Verified: the related automated tests and the dashboard page check. Not run on this change: the full suite.
+  Not tested: a real location with the switch on, and the spoken sum through the microphone.
+- Next: "What's the date today?" and "What's the volume?" still need the model; "turn the volume down a bit" is refused.

@@ -143,6 +143,11 @@ class SessionTests(unittest.TestCase):
     def test_plain_requests_are_recognised_and_others_left_alone(self):
         for text,expected in (('Calculate 1,250 + 3','1,250 + 3'),("what's 9 x 9 on the calculator?",'9 x 9'),
                 ('Hey IRIS, could you open calculator and work out 12 times 7 please','12 times 7'),
+                ('Use the calculator to work out twelve times seven','12 times 7'),
+                ("what's twenty-one plus two hundred and five on the calculator?",'21 plus 205'),
+                ('calculate a thousand and five minus nine hundred','1005 minus 900'),('calculate 40 divided by eight','40 divided by 8'),
+                ('calculate twelve seven times two',None),('calculate twenty ten plus one',None),('calculate five divided by zero',None),
+                ('calculate one hundred and times two',None),('calculate one million plus one',None),
                 ('open calculator',None),('calculate my average grade',None),('What is 12 times 7?',None),
                 ("don't open calculator and do 1 + 1",None),('Calculate 5 / 0',None)):
             self.assertEqual(p.asked_sum(text),expected,text)
@@ -151,6 +156,16 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(json.loads(session.request(text)[0].removeprefix('/windows note ')),note)
         for text in ('open notepad','write it in notepad','open my downloads folder','change the music to jazz','write an essay about notepads'):
             self.assertEqual(session.request(text),(None,None),text)
+    def test_every_number_word_phrase_is_read_back_exactly(self):
+        small=list(p._UNITS);tens=list(p._TENS)
+        def say(n):
+            if n<20:return small[n]
+            if n<100:return tens[n//10-2]+('-'+small[n%10] if n%10 else '')
+            if n<1000:return small[n//100]+' hundred'+(' and '+say(n%100) if n%100 else '')
+            return say(n//1000)+' thousand'+(' '+say(n%1000) if n%1000 else '')
+        for n in [*range(0,2200),9999,12345,100000,999999]:self.assertEqual(p.number_words(say(n)),str(n),say(n))
+        for bad in ('','and','hundred','zero hundred','twelve hundred thousand','thousand','one hundred zero','five thousand and','a','twenty zero'):
+            self.assertIsNone(p.number_words(bad),bad)
     def test_follow_up_changes_the_same_note(self):
         def cleanup():
             token=self.app._windows_productivity.workspace

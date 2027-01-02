@@ -19,6 +19,8 @@ import threading
 import time
 
 CACHE_SECONDS = 15 * 60
+RETRY_SECONDS = 20  # a refusal or a failed look: short, so that turning location on is noticed straight away
+_SWITCH = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location"
 _WINDOWS_QUERY = (
     "Add-Type -AssemblyName System.Device;"
     "$w=New-Object System.Device.Location.GeoCoordinateWatcher('Default');"
@@ -43,29 +45,64 @@ def _ask_windows(runner=subprocess.run) -> dict:
         return {"permission": "Unknown", "status": "Error"}
 
 
-def windows_location(settings, *, runner=subprocess.run, now=time.monotonic) -> dict:
-    """{'state': 'ok'|'off'|'denied'|'unavailable', 'latitude', 'longitude'} (rounded; memory only)."""
+def _switch(root: str, key: str) -> str:
+    import winreg
+    try:
+        with winreg.OpenKey(getattr(winreg, root), key) as found:
+            return str(winreg.QueryValueEx(found, "Value")[0])
+    except OSError:
+        return ""
+
+
+def blocked_by(read=_switch) -> str:
+    """Which of Windows' three location switches is off: 'device_off', 'denied' (this account), 'apps_off' or ''.
+
+    Only read, never changed. Windows itself answers just "Denied" for all three, and the one for the whole device
+    can be off while the other two are on.
+    """
+    if os.name != "nt":
+        return ""
+    for state, root, key in (("device_off", "HKEY_LOCAL_MACHINE", _SWITCH), ("denied", "HKEY_CURRENT_USER", _SWITCH),
+                             ("apps_off", "HKEY_CURRENT_USER", _SWITCH + r"\NonPackaged")):
+        if read(root, key) == "Deny":
+            return state
+    return ""
+
+
+def windows_location(settings, *, runner=subprocess.run, now=time.monotonic, blocked=blocked_by) -> dict:
+    """{'state': 'ok'|'off'|'device_off'|'denied'|'apps_off'|'unavailable', 'latitude', 'longitude'} (rounded; memory only)."""
     if str(settings.get("IRIS_LOCATION", "on")).strip().lower() in ("off", "false", "0", "no"):
         return {"state": "off"}
     with _lock:
         cached = _cache.get("windows")
-        if cached and now() - cached[0] < CACHE_SECONDS:
+        if cached and now() - cached[0] < (CACHE_SECONDS if cached[1]["state"] == "ok" else RETRY_SECONDS):
             return dict(cached[1])
         answer = _ask_windows(runner)
         if str(answer.get("permission")) == "Denied":
-            result = {"state": "denied"}
+            result = {"state": blocked() or "denied"}
         elif isinstance(answer.get("latitude"), (int, float)) and isinstance(answer.get("longitude"), (int, float)):
             result = {"state": "ok", "latitude": round(float(answer["latitude"]), 2),
                       "longitude": round(float(answer["longitude"]), 2)}
         else:
             result = {"state": "unavailable"}
-        _cache["windows"] = (now(), result)  # a denial or failure is also remembered, so it is not re-asked
+        _cache["windows"] = (now(), result)  # a failure too, briefly: one reply may ask several times
         return dict(result)
 
 
 NOTES = {"off": "location is off in IRIS (IRIS_LOCATION=off)",
+         "device_off": "Windows location is turned off for the whole laptop",
          "denied": "Windows location is turned off for this account",
+         "apps_off": "Windows does not let desktop apps use your location",
          "unavailable": "Windows could not find a location just now"}
+
+
+_PAGE = "In Windows Settings > Privacy > Location, "
+HELP = {"off": "Location is turned off in IRIS (IRIS_LOCATION=off).",
+        "device_off": "Windows location is off for the whole laptop. " + _PAGE + "press Change under 'Location for this device is off'.",
+        "denied": "Windows location is off for your account. " + _PAGE + "turn on 'Allow apps to access your location'.",
+        "apps_off": "Windows is not letting desktop apps use your location. " + _PAGE
+                    + "turn on 'Allow desktop apps to access your location'.",
+        "unavailable": "Windows could not find your location just now. Check that Wi-Fi is on and try again."}
 
 
 def forget() -> None:

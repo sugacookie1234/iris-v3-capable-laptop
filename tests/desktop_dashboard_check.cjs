@@ -42,13 +42,18 @@ global.document={createElement:()=>({children:[],append(node){this.children.push
   assert.equal(element('weatherTemp').textContent,'—');
   assert.match(dashboard.weatherMessage,/Allow location/);
   assert.equal(element('locationBtn').disabled,false);
-  assert.equal(requests.length,1,'Denied location must not query weather for the previous location.');
+  assert.equal(requests.filter(r=>r.path==='/api/weather').length,1,'Denied location must not query weather for the previous location.');
+  dashboard.api=async path=>{assert.equal(path,'/api/location');return{message:'Windows location is off for the whole laptop.'};};
+  assert.equal(await dashboard.locate(),null);assert.match(dashboard.weatherMessage,/whole laptop/);
+  dashboard.api=async()=>{throw Error('Offline');};
+  assert.equal(await dashboard.locate(),null);assert.match(dashboard.weatherMessage,/Allow location/);
   dashboard.geolocation={getCurrentPosition(resolve){resolve(position(49.28273,-123.12073));}};
   dashboard.api=async(path,payload)=>{requests.push({path,payload});return weather({temperature_c:14});};
   assert.equal((await dashboard.locate()).temperature_c,14);
   assert.deepEqual(requests.at(-1).payload,{latitude:49.28,longitude:-123.12});
 
   // Permission denial, location timeout and a weather outage are distinct.
+  dashboard.api=async path=>{assert.equal(path,'/api/location');return{message:''};};
   for(const [code,pattern] of [[2,/location is unavailable/],[3,/timed out/]]){
     dashboard.geolocation={getCurrentPosition(resolve,reject){reject({code});}};
     assert.equal(await dashboard.locate(),null);assert.match(dashboard.weatherMessage,pattern);

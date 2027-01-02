@@ -63,7 +63,12 @@ class DashboardWidgets {
     }catch(error){
       if(lifecycle!==this.lifecycleVersion)return null;
       this.coords=null;
-      const message=error?.code===1?'Allow location for IRIS to show local weather.':error?.code===3?'Finding your location timed out. Try again.':'Your location is unavailable. Try again.';
+      let message=error?.code===1?'Allow location for IRIS to show local weather.':error?.code===3?'Finding your location timed out. Try again.':'Your location is unavailable. Try again.';
+      if(error?.code){
+        // The browser cannot tell which Windows switch is off; IRIS can.
+        try{const help=(await this.api('/api/location',{}))?.message;if(typeof help==='string'&&help)message=help;}catch{}
+        if(lifecycle!==this.lifecycleVersion)return null;
+      }
       this.weatherUnavailable(message,'Location unavailable');
       this.element('locationBtn').textContent='Try location again ↗';return null;
     }

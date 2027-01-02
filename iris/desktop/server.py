@@ -546,6 +546,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, result)
             elif path == '/api/weather':
                 self._json(200, dashboard_weather(value.get('latitude'), value.get('longitude')))
+            elif path == '/api/location':  # why the page was refused a location; never where the owner is
+                from iris.location import HELP, blocked_by
+                self._json(200, {'message': HELP.get(blocked_by(), '')})
             elif path == '/api/activity/undo':
                 self._json(200, app.autonomy.undo(value.get('id')))
             elif path == '/api/reminders/ack':
