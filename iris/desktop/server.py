@@ -11,10 +11,11 @@ import urllib.error
 import urllib.request
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from iris.desktop.runtime import DesktopRuntime, BusyError, ROOT
 from iris.desktop.limits import UsageLimits, UsageLimitError
+from iris.desktop.replies import TurnReplies
 from contextlib import ExitStack, nullcontext
 from iris.usage import ProviderLimitError
 from iris.brain.providers.openai_compatible import OpenAICompatibleError
@@ -63,6 +64,7 @@ class DesktopServer(ThreadingHTTPServer):
         self._connections = threading.BoundedSemaphore(32)
         self.runtime = runtime
         self.limits = UsageLimits(getattr(runtime, "settings", {}))
+        self.replies = TurnReplies()
         self._owns_runtime = False
         self.desktop_window = False
         self.session = secrets.token_urlsafe(32)
@@ -262,6 +264,9 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def _json(self, code, value):
+        if getattr(self, '_turn', None):
+            turn, self._turn = self._turn, None
+            self.server.replies.finish(turn, code, value)  # kept before sending, in case the response is lost
         self._send(code, json.dumps(value, ensure_ascii=False).encode())
 
     def _body(self):
@@ -339,6 +344,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, app.visual_state())
             elif path == '/api/chat/partial':
                 self._json(200, app.partial_reply())
+            elif path == '/api/chat/reply':
+                query = parse_qs(urlsplit(self.path).query)
+                self._json(200, self.server.replies.look(query.get('turn', [''])[0], query.get('give_up') == ['1']))
             elif path == '/api/status':
                 cfg = app.settings
                 lifecycle = getattr(app, 'lifecycle', None)
@@ -358,7 +366,6 @@ class Handler(BaseHTTPRequestHandler):
             elif path == '/api/windows-operation':
                 self._json(200, app.windows_operation_status())
             elif path == '/api/project-transaction':
-                from urllib.parse import parse_qs
                 query=parse_qs(urlsplit(self.path).query)
                 identity=query.get('id',[''])[0]
                 self._json(200, {'reply':app.project_transaction_status(identity)})
@@ -548,6 +555,11 @@ class Handler(BaseHTTPRequestHandler):
             elif path == '/api/organization':
                 self._json(200, app.set_automatic_organization(value.get('enabled')))
             elif path == '/api/chat':
+                if 'turn' in value:
+                    if not self.server.replies.begin(value['turn']):
+                        self._json(409, {'error': 'IRIS already has that message, so it was not run twice.'})
+                        return
+                    self._turn = value['turn']
                 self._json(200, app.chat(value.get('text'), value.get('mode', 'auto')))
             elif path == '/api/jobs/start':
                 self._json(200, app.jobs.submit(value.get('topic'), request_id=value.get('request_id')))

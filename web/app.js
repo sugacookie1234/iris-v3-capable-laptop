@@ -30,7 +30,7 @@ async function api(path,data,signal){
   const options=data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-IRIS-Request':'1'},body:JSON.stringify(data)};
   // A localhost reply is occasionally lost on this laptop. Reads get a time limit so one lost reply
   // cannot stop a poll for good (approval prompts!). Requests that act are never cut off or repeated.
-  const limit=path==='/api/clap'?2000:path==='/api/jobs'?5000:data!==undefined?0:/^\/api\/(?:approval|chat\/partial|activity)$/.test(path)?4000:30000;
+  const limit=path==='/api/clap'?2000:path==='/api/jobs'?5000:data!==undefined?0:/^\/api\/(?:approval|chat\/partial|activity|chat\/reply\?.*)$/.test(path)?4000:30000;
   const controller=limit?new AbortController():null;
   const timeout=controller?setTimeout(()=>controller.abort(),limit):null;
   const abort=()=>controller?.abort();
@@ -41,6 +41,24 @@ async function api(path,data,signal){
     const result=await response.json();if(!response.ok)throw new Error(result.error||'IRIS could not complete the request.');return result;
   }catch(error){if(controller?.signal.aborted)throw new Error(path==='/api/jobs'?'The jobs connection timed out.':'The local microphone connection timed out. Tap the core to retry.');throw error;}
   finally{if(timeout!==null)clearTimeout(timeout);signal?.removeEventListener('abort',abort);}
+}
+// A chat message is never sent twice, because it may act. If its reply is lost on the way, IRIS still has it: ask for
+// the reply of the same turn. A turn IRIS never received is given up on, and refused should it arrive late.
+async function chat(text,mode='auto',pause=2000){
+  const turn=Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  let settled=false,timer=null;const wait=ms=>new Promise(resolve=>{timer=setTimeout(resolve,ms);});
+  const direct=api('/api/chat',{text,mode,turn}).then(value=>{settled=true;return value;},error=>{
+    if(error instanceof TypeError||error instanceof SyntaxError)return new Promise(()=>{});  // connection lost: collect it below
+    settled=true;throw error;});
+  const collect=(async()=>{let unknown=0,silent=0;
+    while(!settled){await wait(pause);if(settled)break;
+      let seen;try{seen=await api('/api/chat/reply?turn='+turn+(unknown>=3?'&give_up=1':''));silent=0;}
+      catch{if(++silent>=10)throw new Error('IRIS stopped responding. Reopen it, and check what was done before you ask again.');continue;}
+      if(seen.state==='unknown'){if(++unknown>3)throw new Error('That message did not reach IRIS, so nothing was done. Please send it again.');continue;}
+      unknown=0;
+      if(seen.state==='done'){await wait(pause/2);if(settled)break;if(seen.status===200)return seen.reply;throw new Error(seen.reply?.error||'IRIS could not complete the request.');}}
+    return new Promise(()=>{});})();
+  try{return await Promise.race([direct,collect]);}finally{settled=true;clearTimeout(timer);}
 }
 const widgets=new DashboardWidgets({api});widgets.start();
 const organization=typeof OrganizationFeed==='undefined'?null:new OrganizationFeed({api,
@@ -265,7 +283,7 @@ async function send(text,context={}){
       if(streaming&&part&&typeof part.text==='string'&&part.text){answer.textContent=part.text;logEl.scrollTop=logEl.scrollHeight;}}catch{}
       await new Promise(resolve=>setTimeout(resolve,150));}};
     showPartial();
-    try{data=await api('/api/chat',{text,mode:'auto'});}finally{streaming=false;}
+    try{data=await chat(text);}finally{streaming=false;}
     answer.textContent=data.reply;
     if(Array.isArray(data.answer_sources)&&data.answer_sources.length){const s=document.createElement('small');s.className='sources';s.textContent='Sources: '+data.answer_sources.map(String).join(', ');answer.append(document.createElement('br'),s);}
     logEl.scrollTop=logEl.scrollHeight;
@@ -330,7 +348,7 @@ function showProjects(initial){
     if(text==='/notepad cancel'||text==='/windows cancel')return api('/api/chat',{text,mode:'auto'});
     if(busy)throw new Error('IRIS is finishing another request.');
     busy=true;
-    try{return await api('/api/chat',{text,mode:'auto'});}finally{busy=false;}
+    try{return await chat(text);}finally{busy=false;}
   },onCancel:()=>api('/api/chat',{text:'/assist cancel',mode:'auto'}),onStatus:id=>api('/api/project-transaction?id='+encodeURIComponent(id)),onWindowsStatus:()=>api('/api/windows-operation')});
 }
 if($('projectsBtn'))$('projectsBtn').onclick=showProjects;

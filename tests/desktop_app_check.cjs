@@ -61,11 +61,11 @@ function app({recording=true,desktop=false,nativeWindow=desktop,microphonePermis
   const localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,String(value))};
   window.localStorage=localStorage;
   const sandbox={document,window,navigator,localStorage,DoubleClapDetector,NativeStandbyMonitor:Monitor,
-    RecordedVoiceInput:Input,DashboardWidgets:Widgets,parseVoiceCommand,console,Date,Uint8Array,AbortController,URL,
+    RecordedVoiceInput:Input,DashboardWidgets:Widgets,parseVoiceCommand,console,Date,Uint8Array,crypto:require("node:crypto").webcrypto,AbortController,URL,
     requestAnimationFrame:()=>1,
     setTimeout:(fn,delay)=>{const id=nextTimer++;timeouts.set(id,{fn,delay});return id;},clearTimeout:id=>timeouts.delete(id),
     setInterval:(fn,delay)=>{const id=nextTimer++;intervals.set(id,{fn,delay});return id;},clearInterval:id=>intervals.delete(id),
-    fetch:async(url,options={})=>{const body=options.body?JSON.parse(options.body):undefined;requests.push({url,body});
+    fetch:async(url,options={})=>{const body=options.body?JSON.parse(options.body):undefined;if(url==='/api/chat'&&body&&'turn' in body){assert.match(body.turn,/^[a-f0-9]{32}$/);delete body.turn;}requests.push({url,body});
       const response=typeof responses[url]==='function'?await responses[url](body):responses[url];
       if(response===undefined)throw new Error('Unexpected request '+url);
       return {ok:true,json:async()=>response};}

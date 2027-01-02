@@ -60,6 +60,30 @@ class SpendingTests(unittest.TestCase):
                 self.assertEqual(self.ask(model, url).text, "Fine.")
                 self.assertEqual(json.loads(network.call_args.args[0].data)["model"], model)  # never substituted
 
+    def test_a_free_name_that_is_charged_is_blocked_from_then_on(self):
+        def charged(cost):
+            body = {"model": "m", "choices": [{"message": {"content": "Fine."}, "finish_reason": "stop"}], "usage": {"cost": cost}}
+            return io.BytesIO(json.dumps(body).encode())
+        for cost in (0, 0.0, None, "1", True):
+            with patch(NET, return_value=charged(cost)):
+                self.ask()
+        with patch(NET, return_value=charged(0.002)):
+            self.assertEqual(self.ask().text, "Fine.")  # the answer already paid for is still shown
+        with patch(NET) as network, self.assertRaisesRegex(OpenAICompatibleError, "charges for it"):
+            self.ask()
+        network.assert_not_called()
+        with patch(NET, side_effect=lambda *a, **k: reply()):
+            self.assertEqual(self.ask("other/model:free").text, "Fine.")
+            spending.allow(self.usage, "model", 1)
+            self.assertEqual(self.ask().text, "Fine.")
+
+    def test_a_charge_reported_while_streaming_counts_too(self):
+        from iris.brain.streaming import listening
+        lines = [b'data: {"choices":[{"delta":{"content":"Fine."}}]}\n', b'data: {"choices":[],"usage":{"cost":0.01}}\n', b"data: [DONE]\n"]
+        with listening(lambda text: None), patch(NET, return_value=io.BytesIO(b"".join(lines))):
+            self.assertEqual(self.ask().text, "Fine.")
+        self.assertTrue(self.usage.charged("vendor/model:free"))
+
     def test_owner_confirmed_free_provider(self):
         usage = ProviderUsage(self.path, {"IRIS_FREE_PROVIDERS": "api.example.com"})
         with patch(NET, return_value=reply()):

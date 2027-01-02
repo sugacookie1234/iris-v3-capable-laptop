@@ -150,12 +150,20 @@ class OpenAICompatibleProvider:
         # Web search is charged by OpenRouter even with a free model.
         cost = METERED if request.web_search else model_cost(
             self._base_url, request.model, getattr(self._usage, 'free_hosts', ()))
+        # A ":free" name is the provider's promise. Its reported cost is the check: once it reports a
+        # charge for such a model, that model is treated as paid from then on.
+        if cost == FREE and hasattr(self._usage, 'charged'):
+            try:
+                if self._usage.charged(request.model):
+                    cost = METERED
+            except ProviderLimitError as exc:
+                raise self._error(str(exc)) from None
         for attempt in range(2):
             try:
                 with self._usage.reserve('research' if request.web_search else 'model', cost):
                     # A retry lets the model think: with reasoning off it sometimes returns nothing
                     # for the same request again (seen on super, 2026-12-22).
-                    return self._generate(request, allow_reasoning=bool(attempt))
+                    return self._generate(request, allow_reasoning=bool(attempt), free=cost == FREE)
             except ProviderLimitError as exc:
                 raise self._error(str(exc)) from None
             except OpenAICompatibleError as exc:
@@ -165,7 +173,7 @@ class OpenAICompatibleProvider:
                 if attempt or cost != FREE or "contained no text content" not in str(exc):
                     raise
 
-    def _generate(self, request: LLMRequest, allow_reasoning: bool = False) -> LLMResponse:
+    def _generate(self, request: LLMRequest, allow_reasoning: bool = False, free: bool = False) -> LLMResponse:
         payload = {
             "model": request.model,
             "messages": [self._serialize_message(message) for message in request.messages],
@@ -232,7 +240,7 @@ class OpenAICompatibleProvider:
                 outcome = "error"
                 try:
                     raw = (json.dumps(self._collect_stream(response, on_text)) if on_text is not None
-                           else response.read().decode("utf-8"))
+                           else self._read_all(response).decode("utf-8"))
                     outcome = "ok"
                 except KeyboardInterrupt:
                     outcome = "cancelled"
@@ -272,6 +280,8 @@ class OpenAICompatibleProvider:
         outcome = "error"
         try:
             data = json.loads(raw)
+            if free and isinstance(data, dict) and hasattr(self._usage, 'report_cost'):
+                self._usage.report_cost(request.model, data.get("usage"))
             result = self._parse_response(data, request.model)
             outcome = "ok"
             return result
@@ -283,6 +293,23 @@ class OpenAICompatibleProvider:
         finally:
             emit_timing("response_parse", started, outcome=outcome)
 
+    # The socket limit restarts with every byte, and a busy provider sends "still working" comments while it waits, so
+    # a stalled answer would otherwise never end. Silence is limited to one timeout, a whole answer to three.
+    def _check_time(self, started, useful) -> None:
+        now = time.monotonic()
+        if now - useful > self._timeout or now - started > 3 * self._timeout:
+            raise TimeoutError("no answer in time")
+
+    def _read_all(self, response) -> bytes:
+        started, parts = time.monotonic(), []
+        read = getattr(response, "read1", None)
+        if read is None:
+            return response.read()
+        while piece := read(65536):
+            parts.append(piece)
+            self._check_time(started, time.monotonic())
+        return b"".join(parts)
+
     def _collect_stream(self, response, on_text) -> dict:
         """Rebuild a normal (non-streamed) response from server-sent events, reporting text as it comes.
 
@@ -292,10 +319,13 @@ class OpenAICompatibleProvider:
         """
         content, calls, usage, model, finish = [], {}, None, None, None
         told_tool = False
+        started = useful = time.monotonic()
         for line in response:
+            self._check_time(started, useful)
             line = line.strip()
             if not line.startswith(b"data:"):
                 continue
+            useful = time.monotonic()
             data = line[5:].strip()
             if data == b"[DONE]":
                 break

@@ -46,6 +46,22 @@ class ProviderUsage:
         except sqlite3.Error:
             raise ProviderLimitError('Provider usage accounting unavailable.') from None
 
+    def charged(self, model):
+        """True when the provider itself reported a charge for this model, whatever its name says."""
+        with self.connection() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS provider_charges (model TEXT PRIMARY KEY, cost REAL NOT NULL, at REAL NOT NULL)')
+            return db.execute('SELECT 1 FROM provider_charges WHERE model=?',(str(model),)).fetchone() is not None
+
+    def report_cost(self, model, reported):
+        """Keep the provider's own figure when a request that should have been free was not."""
+        cost=reported.get('cost') if isinstance(reported,dict) else None
+        if isinstance(cost,bool) or not isinstance(cost,(int,float)) or not cost>0:
+            return False
+        with self.connection() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS provider_charges (model TEXT PRIMARY KEY, cost REAL NOT NULL, at REAL NOT NULL)')
+            db.execute('INSERT OR REPLACE INTO provider_charges VALUES (?,?,?)',(str(model),float(cost),self.clock()))
+        return True
+
     @contextmanager
     def reserve(self, category, cost='unknown'):
         """Admit one provider request. `cost` must be stated: anything not known to be free needs an approval."""
