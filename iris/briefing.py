@@ -99,12 +99,44 @@ def _overlaps(events: list[dict[str, Any]]) -> list[str]:
     return conflicts
 
 
+STALE_CALENDAR = timedelta(hours=3)  # the calendar is downloaded every 30 minutes while IRIS is open
+
+
+def _calendar_source(calendar, instant):
+    from iris.calendar_sync import FILE_NAME
+    path = Path(str(calendar.path))
+    path = path if path.is_absolute() else Path(calendar.root) / path
+    if path.name == FILE_NAME:  # a downloaded copy; a file the owner keeps by hand has no freshness to judge
+        age = instant - datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+        if age > STALE_CALENDAR:
+            hours = int(age.total_seconds() // 3600)
+            old = f"{hours // 24} days" if hours >= 48 else f"{hours} hours"
+            return {"state": "stale", "detail": f"Calendar last updated {old} ago, so recent changes may be missing."}
+    return {"state": "ok", "detail": ""}
+
+
+def _waiting_reminders(path):
+    """Task and goal reminders already raised and not yet dismissed. Reads only; never creates the store."""
+    path = Path(path)
+    if not path.is_file():
+        return []
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+        rows = connection.execute("SELECT title, due_at FROM reminders WHERE state = 'pending' AND kind IN ('task', 'goal') "
+                                  "ORDER BY due LIMIT 10").fetchall()
+    return [{"title": title, "due_at": due} for title, due in rows]
+
+
 def build_briefing(*, task_path: str | os.PathLike[str] | None = None,
                    goal_path: str | os.PathLike[str] | None = None,
                    calendar: CalendarSource | None = None,
                    memory_path: str | os.PathLike[str] | None = None,
                    zone: str = "America/Toronto", at: datetime | None = None,
-                   query: str = "") -> dict[str, Any]:
+                   query: str = "", reminders_path: str | os.PathLike[str] | None = None,
+                   weather=None) -> dict[str, Any]:
+    """`weather` is a callable returning iris.weather.forecast's result; without it no weather is fetched.
+
+    `sources` says which parts could not be read or are old, so a gap is never reported as an empty day.
+    """
     tz = local_zone(zone)
     instant = at or datetime.now(timezone.utc)
     if instant.tzinfo is None:
@@ -115,8 +147,28 @@ def build_briefing(*, task_path: str | os.PathLike[str] | None = None,
     horizon = day_start + timedelta(days=8)  # Today plus the next seven local calendar days.
 
     events = []
+    sources = {"calendar": {"state": "not_connected", "detail": "Your calendar is not connected."}}
     if calendar is not None:
-        events = list_events(calendar, "today", at=instant)["events"]
+        try:
+            events = list_events(calendar, "today", at=instant)["events"]
+            sources["calendar"] = _calendar_source(calendar, instant)
+        except (OSError, ValueError):
+            sources["calendar"] = {"state": "unavailable", "detail": "I could not read your calendar, so I do not know today's events."}
+    reminders = []
+    if reminders_path is not None:
+        try:
+            reminders = _waiting_reminders(reminders_path)
+            sources["reminders"] = {"state": "ok", "detail": ""}
+        except (OSError, sqlite3.Error):
+            sources["reminders"] = {"state": "unavailable", "detail": "I could not read your reminders."}
+    forecast = None
+    if weather is not None:
+        found = weather()
+        if found.get("status") == "ok":
+            forecast = found
+            sources["weather"] = {"state": "ok", "detail": ""}
+        else:
+            sources["weather"] = {"state": "unavailable", "detail": "Weather: " + str(found.get("message") or "not available.")}
 
     deadlines, undated = [], []
     db_path = configured_path(task_path)
@@ -198,7 +250,8 @@ def build_briefing(*, task_path: str | os.PathLike[str] | None = None,
         suggestions.append("No scheduling conflicts, task deadlines, or goal risks stood out in the available information.")
     return {
         "date": local_now.date().isoformat(), "timezone": tz.key,
-        "facts": {"calendar_configured": calendar is not None,
+        "sources": sources,
+        "facts": {"calendar_configured": calendar is not None, "reminders_waiting": reminders, "weather": forecast,
                   "events": events, "permitted_memories": memories, "active_goals": goals,
                   "open_tasks_without_deadline": undated[:15], "open_tasks_without_deadline_count": len(undated)},
         "deadlines": deadlines,
@@ -207,13 +260,18 @@ def build_briefing(*, task_path: str | os.PathLike[str] | None = None,
     }
 
 
+def briefing_gaps(result: dict[str, Any]) -> list[str]:
+    return [source["detail"] for source in result.get("sources", {}).values() if source["detail"]]
+
+
 def render_briefing(result: dict[str, Any]) -> str:
     facts, deadlines = result["facts"], result["deadlines"]
     lines = [f"Daily briefing — {result['date']} ({result['timezone']})", "", "Facts"]
     if not facts["calendar_configured"]:
         lines.append("- Calendar is not configured.")
-    elif not facts["events"]:
+    elif not facts["events"] and result.get("sources", {}).get("calendar", {}).get("state") != "unavailable":
         lines.append("- No calendar events today.")
+    lines.extend(f"- {gap}" for gap in briefing_gaps(result) if "not connected" not in gap)
     for event in facts["events"]:
         prefix = "All day: " if event["all_day"] else f"{event['start_local']}–{event['end_local']}: "
         location = f" — {event['location']}" if event["location"] else ""
@@ -247,16 +305,31 @@ def render_briefing(result: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def register_briefing(registry, *, task_path=None, goal_path=None, calendar=None, memory_path=None, zone="America/Toronto"):
+def briefing_extras(config) -> dict[str, Any]:
+    """Reminders beside the task store, and weather only where the owner has set a place."""
+    extras = {}
+    if getattr(config, "tasks_path", None):
+        extras["reminders_path"] = Path(config.tasks_path).expanduser().parent / "reminders.sqlite3"
+    settings = dict(getattr(config, "weather", ()) or ())
+    if any(settings.get(name) for name in ("IRIS_WEATHER_CITY", "IRIS_WEATHER_LATITUDE", "IRIS_LOCATION_FALLBACK")):
+        from functools import partial
+        from iris.weather import forecast
+        extras["weather"] = partial(forecast, settings)
+    return extras
+
+
+def register_briefing(registry, *, task_path=None, goal_path=None, calendar=None, memory_path=None, zone="America/Toronto",
+                      reminders_path=None, weather=None):
     from functools import partial
 
     registry.register(ToolSpec(
         name="daily_briefing",
-        description="Build a read-only daily briefing with calendar facts, task deadlines, permitted memories, and clearly labeled suggestions.",
+        description=("Build a read-only daily briefing with calendar facts, task deadlines, waiting reminders, weather, permitted memories, "
+                     "and clearly labeled suggestions. Mention every gap listed in sources; an unavailable or stale source is not an empty one."),
         authority=AuthorityLevel.GREEN, reversible=True, side_effects=(),
-        required_permissions=(BRIEFING_PERMISSION,), outside_text="your calendar", timeout=20, local_only=True,
+        required_permissions=(BRIEFING_PERMISSION,), outside_text="your calendar", timeout=20, local_only=weather is None,
     ), partial(build_briefing, task_path=task_path, goal_path=goal_path, calendar=calendar,
-              memory_path=memory_path, zone=zone))
+              memory_path=memory_path, zone=zone, reminders_path=reminders_path, weather=weather))
     return registry
 
 

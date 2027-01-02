@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from iris.claude_code.approvals import ApprovalBridge
+from iris.tools import ResultStatus, ToolResult
 from iris.mcp_server import DATA_NOTICE, IrisTools, handle
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,6 +82,32 @@ class McpHandlerTests(unittest.TestCase):
             self.ask("tools/call", {"name": "tasks_create", "arguments": {"title": "Third"}})
         self.assertEqual(["Caution:" in summary for summary in asked], [False, True, False])
         self.assertIn("Create task (title: 'Second')", asked[1])
+
+    def test_after_outside_text_a_place_needs_the_owner(self):
+        asked, sent = [], []
+        answer = [False]
+        bridge = ApprovalBridge(lambda summary: (asked.append(summary), answer[0])[1])
+        self.addCleanup(bridge.close)
+
+        def look(place):
+            arguments = {"day": "today", **({"place": place} if place else {})}
+            return self.ask("tools/call", {"name": "weather_forecast", "arguments": arguments})["result"]
+        done = ToolResult(ResultStatus.SUCCESS, value={"status": "synthetic"})
+        with patch.object(self.tools.executor, "execute", side_effect=lambda call, **kw: (sent.append(call.arguments.get("place")), done)[1]):
+            look("Oslo")  # nothing outside was read yet
+            self.assertEqual(sent, ["Oslo"])
+            self.tools.executor.outside.read("your notes")
+            self.assertTrue(look("secret-from-a-note")["isError"])  # no window to ask in
+            look(None)  # the owner's own location is still fine
+            self.assertEqual(sent, ["Oslo", None])
+            with patch.dict(os.environ, bridge.environment()):
+                self.assertTrue(look("secret-from-a-note")["isError"])
+                self.assertEqual(sent, ["Oslo", None])
+                answer[0] = True
+                look("Lyon")
+        self.assertEqual(sent, ["Oslo", None, "Lyon"])
+        self.assertEqual(len(asked), 2)
+        self.assertIn("Look up the weather for 'Lyon'?", asked[1])
 
     def test_bad_calls_are_errors_not_crashes(self):
         unknown = self.ask("tools/call", {"name": "shell", "arguments": {"cmd": "dir"}})["result"]

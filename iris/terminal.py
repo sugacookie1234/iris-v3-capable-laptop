@@ -17,7 +17,7 @@ from uuid import uuid4
 from iris.calendar import CalendarSource, register_calendar
 from iris.automation import AutomationSchedule, AutomationScheduler, AutomationStore
 from iris.notifications import NotificationStore
-from iris.briefing import BRIEFING_PERMISSION, is_briefing_request, register_briefing, render_briefing
+from iris.briefing import BRIEFING_PERMISSION, briefing_extras, is_briefing_request, register_briefing, render_briefing
 from iris.brain.council import CouncilExecutionError
 from iris.brain.engine import IRISBrain
 from iris.brain.llm import LLMMessage, LLMRegistry, MessageRole, ModelTarget
@@ -721,6 +721,7 @@ def create_brain(config: ChatConfig, *, memory_path=None) -> IRISBrain:
     register_briefing(
         tool_registry, task_path=config.tasks_path, goal_path=config.goals_path,
         calendar=calendar_source, memory_path=memory_path or os.environ.get("IRIS_MEMORY_PATH"), zone=config.timezone,
+        **briefing_extras(config),
     )
     tool_permissions |= frozenset({BRIEFING_PERMISSION})
     tool_executor = ToolExecutor(register_tasks(tool_registry, config.tasks_path, config.timezone, config.goals_path))

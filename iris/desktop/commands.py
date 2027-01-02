@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 import re
 
-from iris.briefing import build_briefing
+from iris.briefing import briefing_extras, briefing_gaps, build_briefing
 from iris.calendar import CalendarSource
 from iris.tools.workspace import list_files
 from iris.tools.models import FailureCode, ResultStatus
@@ -308,21 +308,28 @@ class DesktopCommands:
         cfg = self.config
         calendar = CalendarSource(cfg.calendar_root, cfg.calendar_path, cfg.timezone) if cfg.calendar_path else None
         result = build_briefing(task_path=cfg.tasks_path, goal_path=cfg.goals_path,
-            calendar=calendar, memory_path=self.data_dir / 'memory.sqlite3', zone=cfg.timezone)
+            calendar=calendar, memory_path=self.data_dir / 'memory.sqlite3', zone=cfg.timezone,
+            **{**briefing_extras(cfg), 'reminders_path': self.data_dir / 'reminders.sqlite3'})
         facts = result['facts']
         overdue = [task for task in result['deadlines'] if task['status'] == 'overdue']
         today = [task for task in result['deadlines'] if task['status'] == 'due_today']
-        summary = f"You have {len(overdue)} overdue tasks and {len(today)} due today."
-        if facts['calendar_configured']:
-            summary += f" Your calendar has {len(facts['events'])} events today."
-        else:
-            summary += ' Your calendar is not connected.'
+        summary = f"You have {len(overdue)} overdue task{'' if len(overdue) == 1 else 's'} and {len(today)} due today."
+        if result['sources']['calendar']['state'] in ('ok', 'stale'):
+            summary += f" Your calendar has {len(facts['events'])} event{'' if len(facts['events']) == 1 else 's'} today."
+        sky = facts['weather']
+        if sky:
+            summary += f" {sky['location']}: {sky['condition'].lower()}, {round(sky['low_c'])} to {round(sky['high_c'])} degrees."
+        gaps = briefing_gaps(result)
+        if gaps:
+            summary += ' ' + ' '.join(gaps)
         lines = [summary]
         for task in (overdue + today)[:5]:
             lines.append(f"{task['title']} — {task['status'].replace('_', ' ')}")
         for event in facts['events'][:3]:
             when = 'All day' if event['all_day'] else datetime.fromisoformat(event['start_local']).strftime('%H:%M')
             lines.append(f"{when}: {event['title']}")
+        if facts['reminders_waiting']:
+            lines.append('Reminders waiting: ' + '; '.join(row['title'] for row in facts['reminders_waiting'][:5]))
         goals = facts['active_goals'][:3]
         if goals:
             lines.append('Active goals: ' + '; '.join(f"{goal['title']} ({goal['progress']}%)" for goal in goals))

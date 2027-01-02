@@ -108,6 +108,16 @@ class IrisTools:
         # planted in it. The owner still decides, but the approval says so (2026-12-24).
         # Which reads count is declared by each tool (ToolSpec.outside_text), not listed here.
         caution = "" if _reads_only(spec) else self.executor.outside.caution()
+        if name == "weather_forecast" and isinstance(arguments, dict) and arguments.get("place") and self.executor.outside.sources():
+            # The place goes to a weather service. The window lets one through after outside text only if the
+            # owner said it; here IRIS cannot see what the owner said, so the owner is asked instead.
+            url, token = os.environ.get("IRIS_APPROVAL_URL"), os.environ.get("IRIS_APPROVAL_TOKEN")
+            from iris.claude_code.approvals import ask_owner
+            if not (url and token and ask_owner(url, token, self.executor.outside.caution()
+                                                + f"Look up the weather for {str(arguments['place'])[:200]!r}?")):
+                return _text_result("weather_forecast failed (authority_denied): IRIS read text other people can write "
+                                    "a short while ago, so it does not send out a place the owner has not confirmed. "
+                                    "Leave the place out to use the owner's location.", error=True)
         result = self.executor.execute(
             ToolCall(name, arguments, RequestOrigin.USER),
             authority=AuthorityContext(explicitly_requested=_reads_only(spec), permissions=self.permissions),

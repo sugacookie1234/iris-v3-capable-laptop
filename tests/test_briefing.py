@@ -38,6 +38,40 @@ class BriefingTests(unittest.TestCase):
     def source(self):
         return CalendarSource(str(self.root), 'today.ics', 'America/Toronto')
 
+    def test_gaps_are_named_and_never_reported_as_an_empty_day(self):
+        from iris.calendar_sync import FILE_NAME
+        import os
+        build = lambda **extra: build_briefing(task_path=self.task_path, memory_path=self.memory_path, zone='America/Toronto', at=self.at, **extra)
+        self.assertEqual(build()['sources']['calendar']['state'], 'not_connected')
+        gone = build(calendar=self.source(), weather=lambda: {'status': 'unavailable', 'message': 'The weather service could not be reached.'})
+        self.assertEqual(gone['sources']['calendar']['state'], 'unavailable')
+        text = render_briefing(gone)
+        self.assertNotIn('No calendar events', text)
+        self.assertIn('could not read your calendar', text)
+        self.assertIn('weather service could not be reached', text)
+        copy = self.root / FILE_NAME
+        copy.write_text(ics(), encoding='utf-8')
+        source = CalendarSource(str(self.root), FILE_NAME, 'America/Toronto')
+        for hours, state in ((1, 'ok'), (30, 'stale')):
+            then = self.at.timestamp() - hours * 3600
+            os.utime(copy, (then, then))
+            self.assertEqual(build(calendar=source)['sources']['calendar']['state'], state)
+        self.assertIn('30 hours ago', render_briefing(build(calendar=source)))
+
+    def test_waiting_reminders_are_listed_without_creating_a_store(self):
+        import sqlite3
+        from contextlib import closing
+        path = self.root / 'reminders.sqlite3'
+        build = lambda: build_briefing(task_path=self.task_path, zone='America/Toronto', at=self.at, reminders_path=path)
+        self.assertEqual(build()['facts']['reminders_waiting'], [])
+        self.assertFalse(path.exists())
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute('CREATE TABLE reminders (title TEXT, due_at TEXT, due REAL, state TEXT, kind TEXT)')
+            db.executemany('INSERT INTO reminders VALUES (?,?,1,?,?)', [('Pay rent', 'x', 'pending', 'task'), ('Old', 'x', 'acknowledged', 'task'), ('Class', 'x', 'pending', 'event')])
+        self.assertEqual([r['title'] for r in build()['facts']['reminders_waiting']], ['Pay rent'])
+        path.write_bytes(b'not a database')
+        self.assertEqual(build()['sources']['reminders']['state'], 'unavailable')
+
     def test_empty_data_and_distinct_sections(self):
         result = build_briefing(task_path=self.task_path, memory_path=self.memory_path,
                                 zone='America/Toronto', at=self.at)
