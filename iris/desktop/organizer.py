@@ -737,6 +737,12 @@ class ConversationOrganizer:
                 self._last_error = 'A note changed but its activity could not be saved. Review the notebook change history.'
             raise
 
+    def forget(self, facts):
+        """Drop Activity entries that quote a forgotten memory; their text would bring it back."""
+        with self._db() as db:
+            for identifier, value in facts:
+                db.execute("DELETE FROM activity WHERE kind='memory' AND (entity_id=? OR evidence=?)", (identifier, value))
+
     def undo(self, activity_id):
         if not isinstance(activity_id, str):
             raise ValueError('Choose an activity to undo.')

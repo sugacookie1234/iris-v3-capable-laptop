@@ -218,6 +218,26 @@ class MemoryStore:
                 self._insert_event("forgotten", memory_id, {})
         return bool(cursor.rowcount)
 
+    def erase(self, memory_id: str) -> list[tuple[str, object]]:
+        """Forget for good: the text goes, with every older version it replaced. Returns what went, as (id, value)."""
+        chain, current = {}, self.fetch(memory_id)
+        while current is not None and current.id not in chain:
+            chain[current.id] = current.value
+            current = self.fetch(current.supersedes_id) if current.supersedes_id else None
+        if not chain:
+            return []
+        self._connection.execute("PRAGMA secure_delete = ON")
+        with self._connection:
+            for identifier in chain:
+                self._connection.execute("DELETE FROM memory_revisions WHERE memory_id = ?", (identifier,))
+                self._connection.execute("DELETE FROM memory_events WHERE memory_id = ?", (identifier,))
+                self._connection.execute("UPDATE memory_items SET supersedes_id = NULL WHERE supersedes_id = ?", (identifier,))
+                self._connection.execute("DELETE FROM memory_items WHERE id = ?", (identifier,))
+                if self._connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'memory_fts'").fetchone():
+                    self._connection.execute("DELETE FROM memory_fts WHERE memory_id = ?", (identifier,))
+            self._insert_event("forgotten", None, {"versions": len(chain)})
+        return list(chain.items())
+
     def hard_purge(self, memory_id: str) -> bool:
         with self._connection:
             self._connection.execute("DELETE FROM memory_revisions WHERE memory_id = ?", (memory_id,))

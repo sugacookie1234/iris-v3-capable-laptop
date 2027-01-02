@@ -33,8 +33,9 @@ _POLICIES = {
     # ordinary requests too, not only companion talk (added 2026-12-22). Sensitive items stay out.
     MemoryContextMode.NORMAL: ("preference", "goal", "constraint", "decision", "fact", "relationship", "profile"),
     MemoryContextMode.OPERATIONS: ("project", "commitment", "goal", "constraint", "preference", "decision",
-                                   "relationship", "profile"),
-    MemoryContextMode.COMPANION: ("preference", "goal", "relationship", "lesson", "profile", "decision"),
+                                   "relationship", "profile", "fact"),
+    # Facts the owner asked IRIS to keep were missing here, so "where should I go to study?" ignored one (2027-01-01).
+    MemoryContextMode.COMPANION: ("preference", "goal", "relationship", "lesson", "profile", "decision", "fact"),
     MemoryContextMode.URGENT: ("commitment", "constraint", "goal", "event"),
     MemoryContextMode.COUNCIL: ("preference", "goal", "project", "commitment", "constraint", "decision", "fact"),
 }

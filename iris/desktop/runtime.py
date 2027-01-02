@@ -167,6 +167,7 @@ class DesktopRuntime:
         self._selected_project = None
         self._project_assistant = None
         self._windows_productivity = None
+        self._record_ask = None  # tests supply the model's answer here
         self._notepad_pilot = None
         self._ufo_notepad = None
         self.turn_lock = threading.Lock()
@@ -273,18 +274,20 @@ class DesktopRuntime:
                 if self.pending is record:
                     self.pending = None
 
-    def _tool_approval(self, plan, cancelled=None):
+    def _tool_approval(self, plan, cancelled=None, shown=None):
         # Standing permission covers only these reversible local organizer tools.
         # Memory, files outside the notebook, and external actions keep their own boundaries.
         if (automatic_enabled(self.settings) and plan.spec.local_only and plan.spec.reversible
                 and plan.spec.name in {'tasks_create', 'tasks_complete', 'tasks_delete',
                                       'goals_create', 'goals_update', 'goals_complete'}):
             return Approval(plan.id, True)
-        return self._ask_approval(plan, cancelled)
+        return self._ask_approval(plan, cancelled, shown)
 
-    def _ask_approval(self, plan, cancelled=None):
-        """Show the prepared action to the owner; no standing permission applies."""
-        summary = plan.confirmation_summary
+    def _ask_approval(self, plan, cancelled=None, shown=None):
+        """Show the prepared action to the owner; no standing permission applies.
+
+        `shown` replaces the technical summary with the same action in plain words (host-written, never the model's)."""
+        summary = shown or plan.confirmation_summary
         if plan.spec.name.startswith('desktop_'):
             # Keep the exact prepared action/path visible, without reading tool
             # schema and permission metadata aloud for an ordinary app action.
@@ -328,6 +331,30 @@ class DesktopRuntime:
                 raise ValueError('That memory is not waiting for review.')
         return {'ok': True}
 
+    def _erase_memories(self, store, items):
+        """Every way of forgetting ends here, or the fact would come back from somewhere else."""
+        gone = [fact for item in items for fact in store.erase(item.id)]
+        for _, value in gone:
+            if self.journal is not None:
+                self.journal.forget_about(value)
+        if self.autonomy.organizer is not None:
+            self.autonomy.organizer.forget(gone)
+        self.history.clear()
+        self.working_context.clear()
+
+    def _record_request(self, text):
+        """Remember, correct, forget or list changes asked for in the owner's own words (iris/desktop/record_requests.py)."""
+        from iris.desktop.record_requests import RecordRequests, may_ask
+        if not may_ask(text):
+            return None
+        if self.autonomy.organizer is None:  # automatic organising is off; a direct request still works, with a yes
+            self.autonomy._initialize()
+        outside = getattr(getattr(self.brain, '_tool_executor', None), 'outside', None)
+        caution = outside.caution() if outside is not None else ''  # the same warning as every other change
+        approve = lambda summary: self.approve(caution + summary)
+        return RecordRequests(self.autonomy.organizer, self.memory_path, approve, self._erase_memories, ask=self._record_ask,
+                              automatic=automatic_enabled(self.settings)).handle(text, self.history)
+
     def forget_memory(self, memory_id):
         if not isinstance(memory_id, str) or not memory_id:
             raise ValueError('Choose a memory.')
@@ -337,7 +364,7 @@ class DesktopRuntime:
                 raise ValueError('That memory was not found.')
             if not self.approve('Forget this memory?\n\n' + item.summary):
                 return {'ok': False}
-            store.forget(item.id)
+            self._erase_memories(store, [item])
         return {'ok': True}
 
     def tasks(self):
@@ -1048,6 +1075,17 @@ class DesktopRuntime:
                          conversation_context=True, response_source='host_clarification',
                          capability_applied=False)
 
+    def _note_exchange(self, text, reply):
+        self.history.extend([LLMMessage(MessageRole.USER, text), LLMMessage(MessageRole.ASSISTANT, reply)])
+        limit = self.config.max_history_turns * 2
+        self.history = self.history[-limit:] if limit else []
+        if self.journal is not None:
+            try:
+                self.journal.add(text, reply, self.journal_session)
+                self.journal_error = ''
+            except Exception as exc:
+                self.journal_error = type(exc).__name__
+
     def _publish_partial(self, text):
         self._partial_reply = str(text)[:8000]
 
@@ -1197,6 +1235,19 @@ class DesktopRuntime:
                 allow(self.provider_usage, *wanted)
                 return {'reply': f'Very good. Up to {wanted[1]}, then I return to free services only.', 'route': 'LOCAL'}
             self.brain._runtime_context += self._capability_line()
+            done_first = ''
+            kept = self._record_request(text) if capture else None
+            if kept is not None:
+                capture = False  # already done, and checked, before the reply
+                said = '\n'.join(kept.lines)
+                if not kept.rest:
+                    self.last_route = 'LOCAL'
+                    if not kept.forgot:  # a forgotten fact must not return through this exchange
+                        self._note_exchange(text, said)
+                    return {'reply': said, 'spoken_reply': said.split('\n')[0], 'route': 'LOCAL'}
+                text, done_first = kept.rest, said  # the owner also asked something else
+                self.brain._runtime_context += (' Just now IRIS did this and is telling the owner: ' + said.replace('\n', ' ')
+                                                + ' Do not repeat it; answer only the message.')
             web_on = str(self.settings.get('IRIS_WEB_SEARCH', 'true')).lower() != 'false'
             query = search_query(text) if mode == 'auto' and web_on else None
             if query is not None:
@@ -1250,10 +1301,7 @@ class DesktopRuntime:
                     if item is None:
                         raise ValueError('That memory was not found. Open Memories to select it.')
                     if self.approve('Forget this memory?\n\n' + item.summary):
-                        store.forget(item.id)
-                        if self.journal is not None:  # or the same fact would come back from past conversations
-                            self.journal.forget_about(item.value)
-                        self.history.clear()
+                        self._erase_memories(store, [item])
                         return {'reply': 'That memory has been forgotten.', 'route': 'LOCAL'}
                     return {'reply': 'I kept that memory.', 'route': 'LOCAL'}
                 message = ('Ask the council: ' + text) if mode == 'council' else text
@@ -1321,7 +1369,7 @@ class DesktopRuntime:
                     except Exception as exc:  # the reply still counts, but IRIS must not claim it will remember
                         self.journal_error = type(exc).__name__
                 self.last_route = result.route.reasoning.value
-                answer = {'reply': result.text, 'route': self.last_route}
+                answer = {'reply': (done_first + '\n\n' if done_first else '') + result.text, 'route': self.last_route}
                 if getattr(result, 'sources', ()):
                     answer['answer_sources'] = list(result.sources)  # shown under the reply, not spoken ('sources' = web links)
                 if execution_check is not None:

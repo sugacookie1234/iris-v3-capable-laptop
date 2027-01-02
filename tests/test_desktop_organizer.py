@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import datetime, timezone
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -312,10 +313,7 @@ class OrganizerTests(unittest.TestCase):
         config = load_config({'IRIS_PROVIDER_URL': 'https://openrouter.ai/api',
                               'IRIS_MODEL': 'nvidia/nemotron-3.5-lightning:free'})
         organizer = ConversationOrganizer(self.root, config, {}, clock=lambda: self.now)
-        response = Mock()
-        response.read.return_value = json.dumps({'choices': [{'message': {'content': '{"operations":[]}'}}]}).encode()
-        response.__enter__ = Mock(return_value=response)
-        response.__exit__ = Mock(return_value=False)
+        response = io.BytesIO(json.dumps({'choices': [{'message': {'content': '{"operations":[]}'}}]}).encode())
         # Avoid reading the config's default data paths: the transport is tested
         # with an explicit empty existing-record snapshot.
         with patch('iris.brain.providers.openai_compatible.urlopen', return_value=response) as urlopen:
