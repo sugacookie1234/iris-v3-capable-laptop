@@ -272,7 +272,8 @@ def execute_plan(plan,approved_digest,backend=None,cancelled=lambda:False):
     return result
 
 
-def execute_windows(plan_json,approved_digest):return execute_plan(ProductivityPlan(**json.loads(plan_json)),approved_digest)
+def execute_windows(plan_json,approved_digest):
+    with WindowsAutomation().action() as adapter:return execute_plan(ProductivityPlan(**json.loads(plan_json)),approved_digest,adapter)
 def simulate_windows(plan_json,approved_digest):return execute_plan(ProductivityPlan(**json.loads(plan_json)),approved_digest,SimulatedAutomation())
 
 

@@ -42,8 +42,14 @@ Commands: `scripts/workflow_check.py` (opens windows, so not while somebody is w
 - **Free models**: if the provider reports a charge for a model named ":free", that model is treated as paid from then on.
 
 ## Times on this laptop
-Replies: median 0.9 s, slowest 6.9 s (23 messages). Calculator 12 to 13 s, Notepad 19 to 23 s, Explorer about 6 s, file search about 1 s. Notepad is slow
-because every check starts a new PowerShell (2 to 3 s each). Speech: median 2.9 s, slowest 7.5 s, 19 of 20 synthetic phrases exact ("Spotify" was missed).
+Replies: median 0.9 s, slowest 6.9 s (23 messages). Calculator 12 to 13 s, Notepad 19 to 23 s, Explorer about 6 s, file search about 1 s. Those app
+times are from before the shared helper below. Speech: median 2.9 s, slowest 7.5 s, 19 of 20 synthetic phrases exact ("Spotify" was missed).
+
+**Shared helper (after M7.2).** Every check used to start a new PowerShell (2 to 3 s each). One is now kept for the length of a single
+approved action and closed with it. Each request still finds its window and checks its identity afresh, with the same 5 seconds, 10 CPU
+seconds, 128 MB and output limit. After a late, missing or mismatched answer the helper is ended and that request is never sent again.
+The list of allowed program paths is read once per action. Seven read-only lookups at full load: 31.8 s before, with 4 refused at the
+5-second limit; 5.6 s after, with none. **Not yet timed or tried on a real Notepad, Calculator or Explorer action.**
 
 ## Record of runs, failures included
 - Workflows: Calculator 1 of 3 (screen off), then 3 of 3; Notepad and Explorer 10 of 12 (one script error, one unclear refusal); all 15 of 15.
@@ -52,6 +58,14 @@ because every check starts a new PowerShell (2 to 3 s each). Speech: median 2.9 
 - Scenarios: 10 of 11 (the script used the UTC date), 11 of 12 (a new approval lacked the outside-text warning), then 12 of 12. Start and stop: 11 of 11.
 - Full suite: 1,854 with 1 error (a stand-in connection that never ended), then 1,856 with 1 failure: a project-copy test that waits 7 seconds
   missed it while the laptop was at 87% load. That test file then passed three times out of three. Its limit was not changed.
+- Full suite with the shared helper, IRIS open and the laptop in use: 1,861 with 1 failure and 5 errors. The errors were one test whose
+  20-second PowerShell list of installed apps timed out; the failure was a local connection test. Both files then passed alone (25 tests).
+- The same again with IRIS closed: 15 failures and 4 errors in 69 minutes instead of 23, mostly worker time limits, one of them in the new
+  shared-helper test. Just afterwards the laptop had about 0.5 GB of memory free and nothing free on C:. Cause not proven.
+- Found by these runs and fixed: when Windows was slow to list the installed apps, "open ..." ended in an error. It now goes on to the
+  conversation, as it already did when the list could not be read.
+- After a restart with the Windows memory file moved to D: (13 GB free on C:, 1.1 GB of memory free) and IRIS open: 1,862 tests in 587 s,
+  no failures, 4 skipped. This fits the overload explanation but does not prove it.
 
 ## Not done
 - No person has tried the microphone, wake phrase, double clap, spoken approval or interruption with this version.

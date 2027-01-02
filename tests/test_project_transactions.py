@@ -10,7 +10,7 @@ from unittest.mock import patch
 from tests import test_project_assistant as fixtures
 from iris.generalist.project_execution import digest
 from iris.generalist import project_transactions as tx
-from iris.tools.limited_process import run_limited
+from iris.tools.limited_process import LimitedHelper,ProcessJob,run_limited
 
 
 def fail_mid(parent,payload):
@@ -269,5 +269,31 @@ class LimitedProcessTests(unittest.TestCase):
         result=self.run_fixture(code)
         self.assertEqual(result['state'],'exited')
         self.assertNotEqual(result['stdout'].strip(),'0')
+
+    def helper(self,code,**kwargs):
+        env={k:os.environ[k] for k in ('SystemRoot','WINDIR') if k in os.environ}
+        helper=LimitedHelper([getattr(sys,'_base_executable',sys.executable),'-I','-S','-B','-u','-c',
+            'import sys,time\nfor line in sys.stdin:\n line=line.strip()\n '+code],None,env,**kwargs)
+        self.addCleanup(helper.close);return helper
+
+    def test_helper_answers_in_turn_with_fresh_limits_for_each_request(self):
+        helper=self.helper('print(line.upper())')
+        with patch.object(ProcessJob,'limit',autospec=True,side_effect=ProcessJob.limit) as limited:
+            for word in ('one','two','x'*30000):self.assertEqual(helper.ask(word.encode())['stdout'].strip(),word.upper())
+        self.assertEqual(limited.call_count,3)
+        helper.close();self.assertIsNotNone(helper.process.poll());self.assertFalse(helper.reader.is_alive())
+        self.assertEqual(helper.ask(b'again')['state'],'exited')
+
+    def test_helper_ends_on_timeout_overflow_or_exit(self):
+        for code,state,limits in (('time.sleep(5)','timeout',{'timeout':.15}),('print("x"*50000)','output_limit',{}),('sys.exit(3)','exited',{})):
+            with self.subTest(state=state):
+                helper=self.helper(code,output_limit=128)
+                self.assertEqual(helper.ask(b'go',**limits),{'state':state,'stdout':''})
+                self.assertIsNotNone(helper.process.poll());self.assertFalse(helper.reader.is_alive())
+
+    def test_helper_refuses_loose_bounds(self):
+        helper=self.helper('print(line)')
+        for payload,limits in ((b'a',{'timeout':6}),(b'a\nb',{}),(b'a'*160001,{})):
+            with self.subTest(size=len(payload)),self.assertRaises(ValueError):helper.ask(payload,**limits)
 
 

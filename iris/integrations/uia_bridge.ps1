@@ -1,20 +1,22 @@
-# Trusted fixed broker. JSON stdin is data, never PowerShell source.
+# Trusted fixed broker. JSON stdin is data, never PowerShell source. One request a line, one answer a line, until stdin
+# closes. Only the loaded libraries and the allowed program paths outlive a request; identities are always read afresh.
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 [Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)
-$request=[Console]::In.ReadToEnd() | ConvertFrom-Json
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $A=[System.Windows.Automation.AutomationElement]
 $T=[System.Windows.Automation.TreeScope]
 function ClassicControls {
+    if($script:classic){return}
     # Classic (Win32) controls such as Windows 10 Notepad's editor and menus are described by Microsoft's own provider
     # table. Windows PowerShell fails to load it by itself, which leaves the editor as an unnamed pane. The first
     # registration runs into that same failed load (once per process); the second one counts and must succeed.
     $name='UIAutomationClientsideProviders, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35'
     $table=[Reflection.Assembly]::Load($name).GetType('UIAutomationClientsideProviders.UIAutomationClientSideProviders').GetField('ClientSideProviderDescriptionTable').GetValue($null)
-    try{[System.Windows.Automation.ClientSettings]::RegisterClientSideProviders($table);return}catch{}
+    try{[System.Windows.Automation.ClientSettings]::RegisterClientSideProviders($table);$script:classic=$true;return}catch{}
     [System.Windows.Automation.ClientSettings]::RegisterClientSideProviders($table)
+    $script:classic=$true
 }
 function Pattern($e,$type) { $e.GetCurrentPattern($type::Pattern) }
 function Elements($e,$property,$value) {
@@ -32,13 +34,16 @@ function ProcessIdentity($id) {
 }
 function AppPaths($app) {
     if($app -eq 'notepad') {
-        $package=Get-AppxPackage -Name Microsoft.WindowsNotepad | Where-Object {$_.PublisherId -eq '8wekyb3d8bbwe'}
-        $paths=@("$env:WINDIR\System32\notepad.exe")
-        foreach($p in $package){$paths+=Join-Path $p.InstallLocation 'Notepad\Notepad.exe'}
-        return $paths
+        if($null -eq $script:notepad){
+            $package=Get-AppxPackage -Name Microsoft.WindowsNotepad | Where-Object {$_.PublisherId -eq '8wekyb3d8bbwe'}
+            $paths=@("$env:WINDIR\System32\notepad.exe")
+            foreach($p in $package){$paths+=Join-Path $p.InstallLocation 'Notepad\Notepad.exe'}
+            $script:notepad=$paths
+        }
+        return $script:notepad
     }
     if($app -eq 'calculator') {
-        # Looked up once per call: the identity is checked before every button, and each lookup takes 0.6 s.
+        # Looked up once per helper: the identity is checked before every button, and each lookup takes 0.6 s.
         if($null -eq $script:calculator){
             $package=Get-AppxPackage -Name Microsoft.WindowsCalculator | Where-Object {$_.PublisherId -eq '8wekyb3d8bbwe'}
             $script:calculator=@($package | ForEach-Object {Join-Path $_.InstallLocation 'CalculatorApp.exe'})
@@ -143,7 +148,10 @@ function ExplorerWindows {
     }
     return $rows
 }
+while($null -ne ($line=[Console]::In.ReadLine())) {
+$request=$null;$result=$null
 try{
+$request=$line | ConvertFrom-Json
 if($request.operation -in @('document','select','save')){ClassicControls}
 switch($request.operation) {
     'discover' {
@@ -209,4 +217,7 @@ switch($request.operation) {
     default {throw 'Unregistered accessibility operation.'}
 }
 }catch{$result=@{error=([string]$_.Exception.Message)}}  # which check refused, for the receipt
-$result | ConvertTo-Json -Depth 10 -Compress
+if($null -ne $request.id){$result.id=$request.id}
+[Console]::Out.WriteLine(($result | ConvertTo-Json -Depth 10 -Compress))
+[Console]::Out.Flush()
+}

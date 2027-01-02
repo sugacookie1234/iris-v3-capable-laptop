@@ -1,4 +1,5 @@
 """Reviewed Windows UIA/Shell broker; no model commands or foreground input."""
+from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
 import json
@@ -10,7 +11,7 @@ import time
 
 from iris.desktop.windows_controls import _windows_directory
 from iris.integrations import screen
-from iris.tools.limited_process import run_limited
+from iris.tools.limited_process import LimitedHelper,run_limited
 from iris.security.guard import child_environment
 
 
@@ -20,6 +21,33 @@ class UnsupportedTarget(RuntimeError):
 
 class WindowsAutomation:
     mode = 'real'
+    def __init__(self):self.sharing=False;self.helper=None;self.asked=0
+
+    @contextmanager
+    def action(self):
+        """One PowerShell for every look of a single approved action; starting one for each took 2 to 3 s a time.
+
+        Nothing is carried over but the loaded libraries and the list of allowed programs: every request finds its
+        window and checks its identity afresh, under the same limits.
+        """
+        self.sharing=True
+        try:yield self
+        finally:self.sharing=False;self.release()
+
+    def release(self):
+        helper,self.helper=self.helper,None
+        if helper is not None:helper.close()
+
+    def _ask(self,argv,cwd,env,request):
+        if self.helper is None:self.helper=LimitedHelper(argv,cwd,env,output_limit=32768)
+        self.asked+=1
+        result=self.helper.ask(json.dumps({**request,'id':self.asked},ensure_ascii=True).encode(),timeout=5)
+        try:value=json.loads(result['stdout']) if result['state']=='answered' else None
+        except ValueError:value=None
+        if type(value) is not dict or value.pop('id',None)!=self.asked:
+            self.release()  # never asked again: the request may have taken effect. The next one gets a new helper.
+            return None
+        return value
 
     def call(self, operation, **data):
         if os.name != 'nt':
@@ -27,12 +55,19 @@ class WindowsAutomation:
         script = Path(__file__).with_name('uia_bridge.ps1')
         powershell = _windows_directory() / 'System32/WindowsPowerShell/v1.0/powershell.exe'
         env = {k:os.environ[k] for k in ('SystemRoot','WINDIR','TEMP','TMP','USERPROFILE','LOCALAPPDATA','ProgramFiles') if k in os.environ}
-        result = run_limited([str(powershell),'-NoLogo','-NoProfile','-NonInteractive','-File',str(script)],
-            str(script.parent),env,json.dumps({'operation':operation,**data},ensure_ascii=True).encode(),
-            timeout=5,output_limit=32768)
-        if result['state'] != 'exited' or result['exit_code'] != 0:
-            raise UnsupportedTarget('Accessibility broker unavailable, timed out, or target changed; no fallback input.')
-        value = json.loads(result['stdout'].lstrip('\ufeff'))
+        argv = [str(powershell),'-NoLogo','-NoProfile','-NonInteractive','-File',str(script)]
+        request = {'operation':operation,**data}
+        unavailable = 'Accessibility broker unavailable, timed out, or target changed; no fallback input.'
+        if self.sharing:
+            value = self._ask(argv,str(script.parent),env,request)
+            if value is None:
+                raise UnsupportedTarget(unavailable)
+        else:
+            result = run_limited(argv,str(script.parent),env,json.dumps(request,ensure_ascii=True).encode(),
+                timeout=5,output_limit=32768)
+            if result['state'] != 'exited' or result['exit_code'] != 0:
+                raise UnsupportedTarget(unavailable)
+            value = json.loads(result['stdout'].lstrip('\ufeff'))
         if type(value) is not dict:
             raise UnsupportedTarget('Invalid accessibility observation.')
         if 'error' in value:

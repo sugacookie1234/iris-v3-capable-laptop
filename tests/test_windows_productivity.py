@@ -269,6 +269,40 @@ class AdapterTests(unittest.TestCase):
         backend=WindowsAutomation()
         with patch('iris.integrations.ui_automation.run_limited',return_value={'state':'exited','exit_code':0,'stdout':'{"error":"Stale window."}'}):
             with self.assertRaisesRegex(UnsupportedTarget,'Stale window'):backend.call('discover',app='notepad')
+    def test_one_helper_serves_an_action_and_an_unclear_answer_is_never_asked_again(self):
+        made=[]
+        class Helper:
+            """Answers as scripted; None is a request that got no answer in time."""
+            def __init__(self,*a,**k):self.sent=[];self.closed=False;made.append(self)
+            def ask(self,payload,timeout):
+                request=json.loads(payload);self.sent.append(request['operation']);answer=answers.pop(0)
+                if answer is None:return {'state':'timeout','stdout':''}
+                return {'state':'answered','stdout':json.dumps({'id':request['id'],**answer})}
+            def close(self):self.closed=True
+        backend=WindowsAutomation()
+        with patch('iris.integrations.ui_automation.LimitedHelper',Helper):
+            answers=[{'windows':[]},{'error':'Stale window.'},{'text':'a'},None,{'text':'b'},{'id':1,'text':'late'}]
+            with backend.action():
+                self.assertEqual(backend.call('discover',app='notepad'),{'windows':[]})
+                with self.assertRaisesRegex(UnsupportedTarget,'Stale window'):backend.call('document')  # a refusal is an answer
+                self.assertEqual(backend.call('document'),{'text':'a'});self.assertEqual(len(made),1)
+                with self.assertRaisesRegex(UnsupportedTarget,'timed out'):backend.call('save')
+                self.assertEqual((made[0].sent.count('save'),made[0].closed),(1,True))
+                self.assertEqual(backend.call('document'),{'text':'b'});self.assertEqual(made[1].sent,['document'])
+                with self.assertRaises(UnsupportedTarget):backend.call('document')  # the answer to another request
+                self.assertTrue(made[1].closed)
+            answers=[{'windows':[]}]
+            with self.assertRaises(ValueError),backend.action():backend.call('discover',app='notepad');raise ValueError
+            self.assertTrue(all(h.closed for h in made));self.assertEqual(len(made),3)
+    @unittest.skipUnless(os.name=='nt','Windows PowerShell')
+    def test_the_real_helper_answers_several_requests_in_turn(self):
+        # Opens nothing: these requests are refused before any window is looked for.
+        with WindowsAutomation().action() as backend:
+            for _ in range(2):
+                with self.assertRaisesRegex(UnsupportedTarget,'Unregistered accessibility operation'):backend.call('run')
+                with self.assertRaisesRegex(UnsupportedTarget,'App not allowed'):backend.call('discover',app='chrome')
+            self.assertEqual(backend.asked,4);process=backend.helper.process
+        self.assertIsNotNone(process.poll())
     def test_a_screen_that_is_off_is_woken_and_a_locked_laptop_refused(self):
         from iris.integrations import screen
         backend=WindowsAutomation()
