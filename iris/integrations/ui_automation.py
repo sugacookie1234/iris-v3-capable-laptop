@@ -9,6 +9,7 @@ import subprocess
 import time
 
 from iris.desktop.windows_controls import _windows_directory
+from iris.integrations import screen
 from iris.tools.limited_process import run_limited
 from iris.security.guard import child_environment
 
@@ -34,6 +35,8 @@ class WindowsAutomation:
         value = json.loads(result['stdout'].lstrip('\ufeff'))
         if type(value) is not dict:
             raise UnsupportedTarget('Invalid accessibility observation.')
+        if 'error' in value:
+            raise UnsupportedTarget(' '.join(str(value['error']).split())[:160])
         return value
 
     def launch(self, app, path=None):
@@ -43,25 +46,32 @@ class WindowsAutomation:
             'explorer':[str(windows/'explorer.exe'),'/n,',str(path)]}
         if app not in commands or (app != 'calculator' and not isinstance(path,Path)):
             raise ValueError('Unknown launch target.')
+        problem=screen.ready()
+        if problem:raise UnsupportedTarget(problem)
         subprocess.Popen(commands[app],shell=False,close_fds=True,env=child_environment())
+
+    def _notepad_windows(self, path):
+        matches=[]
+        for row in self.call('discover',app='notepad')['windows']:
+            if path.stem not in row['name']:  # the title may hide the extension; 'document' settles the exact file
+                continue
+            try: self.call('document',identity=row['identity'],filename=path.name)
+            except UnsupportedTarget: continue
+            matches.append(row['identity'])
+        return matches
 
     def open_notepad(self, path):
         # Path's random workspace prefix must be in the filename, not just the directory.
-        self.launch('notepad',path)
-        for _ in range(3):
-            windows = self.call('discover',app='notepad')['windows']
-            matches=[]
-            for row in windows:
-                if path.name not in row['name']:
-                    continue
-                identity=row['identity']
-                try: self.call('document',identity=identity,filename=path.name)
-                except UnsupportedTarget: continue
-                matches.append(identity)
-            if len(matches)==1:return matches[0]
-            if len(matches)>1:break
-            time.sleep(.2)
-        raise UnsupportedTarget('No uniquely identified approved Notepad document.')
+        matches=self._notepad_windows(path)  # a window left open by an earlier approved edit of the same document
+        if not matches:
+            self.launch('notepad',path)
+            for _ in range(4):
+                matches=self._notepad_windows(path)
+                if matches:break
+                time.sleep(.2)
+        if len(matches)!=1:
+            raise UnsupportedTarget('No uniquely identified approved Notepad document.')
+        return matches[0]
 
     def document(self, identity, path):
         return self.call('document',identity=identity,filename=path.name)
@@ -114,16 +124,20 @@ class WindowsAutomation:
         self.call('save',identity=identity,filename=path.name,after=after)
 
     def open_calculator(self):
-        discovered=self.call('discover',app='calculator')
-        if discovered['windows'] or discovered.get('running'):
-            raise UnsupportedTarget('Close Calculator yourself before this disposable calculation; existing sessions are not modified.')
+        # A Calculator that was already running may be the owner's. It is excluded by process and window, never
+        # cleared; only a process and window that appear after this launch can be used.
+        before=self.call('discover',app='calculator')
+        processes=set(before.get('running') or ())|{row['identity']['pid'] for row in before['windows']}
+        windows={row['identity']['hwnd'] for row in before['windows']}
         self.launch('calculator')
         for _ in range(6):  # each look takes 2 to 3 s here; the tool's own limit still applies
-            rows=self.call('discover',app='calculator')['windows']
-            if len(rows)==1:return rows[0]['identity']
+            rows=[row['identity'] for row in self.call('discover',app='calculator')['windows']
+                  if row['identity']['pid'] not in processes and row['identity']['hwnd'] not in windows]
+            if len(rows)==1:return rows[0]
             if len(rows)>1:break
             time.sleep(.2)
-        raise UnsupportedTarget('No unique new Calculator window.')
+        raise UnsupportedTarget('No single new Calculator window appeared. A Calculator that was already open was not used.'
+                                if processes else 'No unique new Calculator window.')
 
     def calculate(self, identity, left, operator, right):
         return self.call('calculate',identity=identity,left=left,operator=operator,right=right)

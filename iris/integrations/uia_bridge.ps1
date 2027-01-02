@@ -7,6 +7,15 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $A=[System.Windows.Automation.AutomationElement]
 $T=[System.Windows.Automation.TreeScope]
+function ClassicControls {
+    # Classic (Win32) controls such as Windows 10 Notepad's editor and menus are described by Microsoft's own provider
+    # table. Windows PowerShell fails to load it by itself, which leaves the editor as an unnamed pane. The first
+    # registration runs into that same failed load (once per process); the second one counts and must succeed.
+    $name='UIAutomationClientsideProviders, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35'
+    $table=[Reflection.Assembly]::Load($name).GetType('UIAutomationClientsideProviders.UIAutomationClientSideProviders').GetField('ClientSideProviderDescriptionTable').GetValue($null)
+    try{[System.Windows.Automation.ClientSettings]::RegisterClientSideProviders($table);return}catch{}
+    [System.Windows.Automation.ClientSettings]::RegisterClientSideProviders($table)
+}
 function Pattern($e,$type) { $e.GetCurrentPattern($type::Pattern) }
 function Elements($e,$property,$value) {
     $condition=New-Object System.Windows.Automation.PropertyCondition($property,$value)
@@ -91,8 +100,18 @@ function Document($identity,$filename) {
         })
         $tab=One $selected
         if($tab.Current.Name -cnotin @($filename,"*$filename","$filename *")){throw 'Selected document tab changed.'}
-    } elseif($root.Current.Name -notlike "$filename - *" -and $root.Current.Name -notlike "*$filename - *") {
-        throw 'Document title does not identify the approved file.'
+    } else {
+        $title=$root.Current.Name.TrimStart('*')
+        if(-not $title.StartsWith("$filename - ",[StringComparison]::Ordinal)) {
+            # Windows can hide extensions, so "x.txt" is titled "x - Notepad". Then the process must also have been
+            # started for that exact file name, or "x.md" could pass for "x.txt".
+            $stem=[IO.Path]::GetFileNameWithoutExtension($filename)
+            $line=[string](Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$identity.pid)").CommandLine
+            if(-not $title.StartsWith("$stem - ",[StringComparison]::Ordinal) -or
+               -not $line.Trim().TrimEnd('"').EndsWith("\$filename",[StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Document title does not identify the approved file.'
+            }
+        }
     }
     $editors=@()
     foreach($kind in @([System.Windows.Automation.ControlType]::Document,[System.Windows.Automation.ControlType]::Edit)) {
@@ -124,6 +143,8 @@ function ExplorerWindows {
     }
     return $rows
 }
+try{
+if($request.operation -in @('document','select','save')){ClassicControls}
 switch($request.operation) {
     'discover' {
         $paths=@(AppPaths $request.app)
@@ -187,4 +208,5 @@ switch($request.operation) {
     }
     default {throw 'Unregistered accessibility operation.'}
 }
+}catch{$result=@{error=([string]$_.Exception.Message)}}  # which check refused, for the receipt
 $result | ConvertTo-Json -Depth 10 -Compress

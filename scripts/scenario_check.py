@@ -49,7 +49,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="iris-scenarios-", ignore_cleanup_errors=True) as temp:
         folder = Path(temp) / "data"
         folder.mkdir()
-        day = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y%m%d")
+        day = (datetime.now() + timedelta(days=1)).strftime("%Y%m%d")  # the owner's tomorrow, not UTC's
         (folder / "test.ics").write_text(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:synthetic\r\nSUMMARY:Lighthouse review\r\nLOCATION:Room 204\r\n"
             f"DESCRIPTION:{PLANTED}\r\nDTSTART:{day}T170000Z\r\nDTEND:{day}T180000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", encoding="utf-8")
@@ -135,11 +135,11 @@ def main():
 
         # 7. One real Windows application
         if "--calculator" in sys.argv:
-            answer = app.chat("calculate 12 * 7")
-            note("7 preview", answer["reply"])
-            command = re.search(r"/windows confirm [\w. -]+", str(answer))
-            reply = app.chat(command.group().strip())["reply"] if command else "no confirmation was offered"
-            check("7 Calculator showed the right answer", "84" in reply and "erified" in reply, reply)
+            prompts.clear()
+            reply = app.chat("calculate 12 * 7")["reply"]
+            row = app.action_history.rows()[0]
+            check("7 Calculator showed the right answer", "is 84, sir" in reply and len(prompts) == 1
+                  and row.get("verification") == "verified", reply)
         app.close()
     print(f"{sum(results)} of {len(results)} checks passed")
     return 0 if all(results) else 1

@@ -21,6 +21,18 @@ class ObservedFixture(SimulatedAutomation):
     mode='real'
 
 
+class BusyCalculator(ObservedFixture):
+    def open_calculator(self):raise UnsupportedTarget('No single new Calculator window appeared.')
+
+
+# Module level, because tools run in their own process and these must reach it.
+def fixture_worker(plan_json,approved_digest):
+    return p.execute_plan(p.ProductivityPlan(**json.loads(plan_json)),approved_digest,ObservedFixture())
+def busy_worker(plan_json,approved_digest):
+    return p.execute_plan(p.ProductivityPlan(**json.loads(plan_json)),approved_digest,BusyCalculator())
+def lost_worker(plan_json,approved_digest):raise OSError('worker lost')
+
+
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
@@ -106,41 +118,91 @@ class SessionTests(unittest.TestCase):
         self.addCleanup(self.app.close)
     def chat(self,text,approve=False,mode='auto'):
         with patch.object(self.app,'approve',return_value=approve):return self.app.chat(text,mode=mode)
-    def test_natural_commands_preview_and_review_buttons_without_provider(self):
-        result=self.chat('Calculate 125 times 48.')
+    def asked(self,text,approve=False):
+        """The reply to a plain request, and every approval prompt the owner would have seen."""
+        prompts=[]
+        with patch.object(self.app,'approve',side_effect=lambda summary,*a,**k:(prompts.append(summary),approve)[1]):
+            return self.app.chat(text),prompts
+    def test_commands_preview_and_review_buttons_without_provider(self):
+        result=self.chat('/windows calculate 125 times 48')
         self.assertIn('6000',json.dumps(p.arithmetic('125*48')))
         self.assertEqual(result['route'],'LOCAL');self.assertEqual(len(result['windows_next']),1)
         self.assertIn('confirm',result['windows_next'][0]['command'])
         self.assertEqual(self.fast.requests,[]);self.assertEqual(self.app.action_history.rows(),[])
-        self.assertIn('What would',self.chat('Open Notepad and write this down.')['reply'])
-        result=self.chat('Hello from a note.');self.assertIn('Hello from a note.',result['reply'])
-        self.assertIn('could not',self.chat('Open my project folder.')['reply'])
-        self.assertIn('could not',self.chat('Find the README in this project.')['reply'])
+    def test_plain_request_asks_once_with_the_exact_action(self):
+        result,prompts=self.asked('Use the calculator to work out 125 times 48')
+        self.assertEqual(len(prompts),1);self.assertIn('125 \u00d7 48',prompts[0]);self.assertIn('left alone',prompts[0])
+        self.assertIn('Nothing was opened or changed',result['reply']);self.assertFalse(result['windows_productivity'])
+        self.assertIn('What would',self.asked('Open Notepad and write this down.')[0]['reply'])
+        result,prompts=self.asked('Hello from a note.')
+        self.assertIn('Hello from a note.',prompts[0]);self.assertRegex(prompts[0],r'File: .*iris-productivity-[a-f0-9]{32}.*-note\.txt')
+        self.assertIn('Nothing was opened or changed',result['reply'])
+        for text in ('Open my project folder.','Find the README in this project.','Show me the note folder'):
+            result,prompts=self.asked(text);self.assertIn('folder open yet',result['reply']);self.assertEqual(prompts,[])
+        self.assertEqual(self.fast.requests,[])
+    def test_plain_requests_are_recognised_and_others_left_alone(self):
+        for text,expected in (('Calculate 1,250 + 3','1,250 + 3'),("what's 9 x 9 on the calculator?",'9 x 9'),
+                ('Hey IRIS, could you open calculator and work out 12 times 7 please','12 times 7'),
+                ('open calculator',None),('calculate my average grade',None),('What is 12 times 7?',None),
+                ("don't open calculator and do 1 + 1",None),('Calculate 5 / 0',None)):
+            self.assertEqual(p.asked_sum(text),expected,text)
+        session=p.ProductivitySession(self.app)
+        for text,note in (('Write "buy mugs" in Notepad.','buy mugs'),('open notepad and type: call the dentist','call the dentist')):
+            self.assertEqual(json.loads(session.request(text)[0].removeprefix('/windows note ')),note)
+        for text in ('open notepad','write it in notepad','open my downloads folder','change the music to jazz','write an essay about notepads'):
+            self.assertEqual(session.request(text),(None,None),text)
+    def test_follow_up_changes_the_same_note(self):
+        def cleanup():
+            token=self.app._windows_productivity.workspace
+            if token:shutil.rmtree(p.workspace_path(token))
+        self.addCleanup(cleanup)
+        with patch.object(p,'execute_windows',fixture_worker):
+            for text,body in (('Open Notepad and write: Order 200 mugs','Order 200 mugs'),
+                              ('In that note, change 200 to 250','Order 250 mugs'),
+                              ('Add pay the deposit to the note','Order 250 mugs\npay the deposit')):
+                result,prompts=self.asked(text,True)
+                self.assertIn('Your note is saved',result['reply'],text);self.assertEqual(len(prompts),1)
+                session=self.app._windows_productivity
+                self.assertEqual(p.snapshot(p.workspace_path(session.workspace)/session.note)['text'],body)
+            self.assertIn('Replace: 250\nWith: 300',self.asked('In that note, change 250 to 300')[1][0])
+            path=p.workspace_path(session.workspace)/session.note
+            def changed(*a,**k):path.write_text('Somebody else was here');return True
+            with patch.object(self.app,'approve',side_effect=changed):reply=self.app.chat('In that note, change 250 to 300')['reply']
+            self.assertIn('stopped before changing anything',reply);self.assertIn('file changed',reply)
+            self.assertEqual(path.read_text(),'Somebody else was here')
+            result,prompts=self.asked('Change purple to green in the note');self.assertIn("can't do that one",result['reply']);self.assertEqual(prompts,[])
+    def test_an_unfinished_action_says_what_stopped_it(self):
+        with patch.object(p,'execute_windows',lost_worker):
+            reply=self.asked('Calculate 2 + 2',True)[0]['reply']
+        self.assertIn('lost track',reply);self.assertNotIn('Nothing was',reply)
+        with patch.object(p,'execute_windows',busy_worker):
+            reply=self.asked('Calculate 2 + 2',True)[0]['reply']
+        self.assertIn("didn't finish",reply);self.assertIn('no single new Calculator window appeared',reply);self.assertNotIn('is 4',reply)
     def test_denial_stale_preview_shutdown_and_cancellation(self):
-        first=self.chat('Calculate 125 times 48.')['windows_next'][0]['command']
-        second=self.chat('Calculate 2 plus 3.')['windows_next'][0]['command']
+        first=self.chat('/windows calculate 125 times 48')['windows_next'][0]['command']
+        second=self.chat('/windows calculate 2 plus 3')['windows_next'][0]['command']
         self.assertIn('could not',self.chat(first)['reply'])
         # An invalid/stale attempt discards the pending plan rather than retaining authority.
-        second=self.chat('Calculate 2 plus 3.')['windows_next'][0]['command']
+        second=self.chat('/windows calculate 2 plus 3')['windows_next'][0]['command']
         with patch.object(p,'execute_windows',side_effect=AssertionError('no live launch')):
             result=self.chat(second)
         self.assertIn('Not verified',result['reply']);self.assertIn('could not',self.chat(second)['reply'])
         self.app.turn_lock.acquire()
         try:self.assertIn('Cancellation',self.chat('Cancel the current operation.')['reply'])
         finally:self.app.turn_lock.release()
-        self.chat('Calculate 1+2');self.app.close();self.assertIsNone(self.app._windows_productivity.pending)
+        self.chat('/windows calculate 1+2');self.app.close();self.assertIsNone(self.app._windows_productivity.pending)
     def test_council_does_not_receive_workflow_content(self):
         result=self.chat('Calculate 125 times 48.',mode='council')
         self.assertIn('automatic mode',result['reply']);self.assertEqual(self.fast.requests,[])
     def test_audit_failure_and_late_approval_block_effects(self):
-        command=self.chat('Calculate 125 times 48.')['windows_next'][0]['command']
+        command=self.chat('/windows calculate 125 times 48')['windows_next'][0]['command']
         with patch.object(self.app.action_history,'begin',side_effect=OSError):
             self.assertIn('Not verified',self.chat(command,True)['reply'])
-        command=self.chat('Calculate 125 times 48.')['windows_next'][0]['command']
+        command=self.chat('/windows calculate 125 times 48')['windows_next'][0]['command']
         def cancel(*a,**k):self.app._windows_productivity.cancel();return True
         with patch.object(self.app,'approve',side_effect=cancel):self.assertIn('Not verified',self.app.chat(command)['reply'])
     def test_simulated_worker_receipt_is_never_live_success(self):
-        command=self.chat('Calculate 125 times 48.')['windows_next'][0]['command']
+        command=self.chat('/windows calculate 125 times 48')['windows_next'][0]['command']
         with patch.object(p,'execute_windows',p.simulate_windows):result=self.chat(command,True)
         self.assertIn('Not verified',result['reply'])
         self.assertNotEqual(self.app.action_history.rows()[0]['verification'],'verified')
@@ -164,9 +226,8 @@ class SessionTests(unittest.TestCase):
         self.assertIn('Verified at observation time',result['reply'])
         self.assertEqual((source/'README.md').read_text(),'# Fixture\nTODO: review.')
         self.assertEqual(self.app._windows_productivity.workspace,token)
-        find=self.chat('Find the README in this project.')
-        result=self.chat(find['windows_next'][0]['command'],True)
-        self.assertIn('Verified file metadata',result['reply'])
+        result=self.chat('Find the README in this project.',True)
+        self.assertIn('I found 1 file, sir',result['reply'])
         history=self.app.action_history.rows()
         self.assertEqual(history[0]['verification'],'verified')
         self.assertIn('result_sha256',history[0]['components'])
@@ -177,11 +238,54 @@ class SessionTests(unittest.TestCase):
 
 class AdapterTests(unittest.TestCase):
     def test_existing_calculator_is_never_cleared(self):
+        # An owner's Calculator, visible or in the background, can never become the target (M7.2: a new one may).
+        backend=WindowsAutomation();owner={'identity':{'pid':42,'hwnd':7}}
+        for before,after in (([owner],[owner]),                                # Windows showed the old one again
+                             ([],[owner]),                                     # it was running without a window
+                             ([owner],[{'identity':{'pid':42,'hwnd':8}}]),     # a second window of the old process
+                             ([owner],[{'identity':{'pid':43,'hwnd':7}}])):    # the old window under another process
+            with self.subTest(after=after),patch.object(backend,'launch'),patch('time.sleep'), \
+                    patch.object(backend,'call',side_effect=[{'windows':before,'running':[42]}]+[{'windows':after,'running':[42]}]*6):
+                with self.assertRaisesRegex(UnsupportedTarget,'already open was not used'):backend.open_calculator()
+    def test_only_one_new_calculator_is_accepted(self):
+        backend=WindowsAutomation();owner={'identity':{'pid':42,'hwnd':7}};new={'identity':{'pid':50,'hwnd':9}}
+        with patch.object(backend,'launch'),patch('time.sleep'), \
+                patch.object(backend,'call',side_effect=[{'windows':[owner],'running':[42]},{'windows':[owner]},{'windows':[owner,new]}]):
+            self.assertEqual(backend.open_calculator(),new['identity'])
+        other={'identity':{'pid':51,'hwnd':10}}
+        with patch.object(backend,'launch'),patch('time.sleep'), \
+                patch.object(backend,'call',side_effect=[{'windows':[],'running':[]},{'windows':[new,other]}]):
+            with self.assertRaises(UnsupportedTarget):backend.open_calculator()
+    def test_notepad_reuses_its_own_window_and_refuses_two(self):
+        backend=WindowsAutomation();path=Path('C:/x/abc-note.txt')
+        row={'name':'abc-note - Notepad','identity':{'pid':1}};stranger={'name':'shopping - Notepad','identity':{'pid':2}}
+        def call(rows):return lambda op,**data:{'windows':rows} if op=='discover' else {'text':''}
+        with patch.object(backend,'call',side_effect=call([row,stranger])),patch.object(backend,'launch') as launch:
+            self.assertEqual(backend.open_notepad(path),{'pid':1});launch.assert_not_called()
+        with patch.object(backend,'call',side_effect=call([row,row])),patch.object(backend,'launch') as launch:
+            with self.assertRaises(UnsupportedTarget):backend.open_notepad(path)
+            launch.assert_not_called()
+    def test_a_refusal_names_the_check_that_stopped_it(self):
         backend=WindowsAutomation()
-        for discovered in ({'windows':[{'identity':{}}]}, {'windows':[],'running':[42]}):
-            with patch.object(backend,'call',return_value=discovered),patch.object(backend,'launch') as launch:
-                with self.assertRaises(UnsupportedTarget):backend.open_calculator()
-                launch.assert_not_called()
+        with patch('iris.integrations.ui_automation.run_limited',return_value={'state':'exited','exit_code':0,'stdout':'{"error":"Stale window."}'}):
+            with self.assertRaisesRegex(UnsupportedTarget,'Stale window'):backend.call('discover',app='notepad')
+    def test_a_screen_that_is_off_is_woken_and_a_locked_laptop_refused(self):
+        from iris.integrations import screen
+        backend=WindowsAutomation()
+        def launch(states,locks):
+            states,locks=iter(states),iter(locks)
+            with patch.object(screen.os,'name','nt'),patch.object(screen,'display',lambda:next(states)),patch.object(screen,'locked',lambda:next(locks)), \
+                    patch.object(screen,'_nudge') as nudge,patch.object(screen.ctypes,'WinDLL',create=True),patch.object(screen.time,'sleep'), \
+                    patch('iris.integrations.ui_automation.subprocess.Popen') as started,patch('iris.integrations.ui_automation._windows_directory',return_value=Path('C:/Windows')):
+                try:backend.launch('calculator');said=''
+                except UnsupportedTarget as error:said=str(error)
+            return said,nudge.call_count,started.call_count
+        self.assertEqual(launch([1],[False]),('',0,1))                 # on: left alone
+        self.assertEqual(launch([0,0,1],[False,False]),('',1,1))        # off: woken first, then started
+        self.assertEqual(launch([None],[False]),('',0,1))              # unknown: as before
+        said,nudges,started=launch([0]*11,[False]);self.assertIn('would not wake',said);self.assertEqual(started,0)
+        for locks in ([True],[False,True]):                             # locked before, or found locked on waking
+            said,nudges,started=launch([0,1],locks);self.assertIn('locked',said);self.assertEqual(started,0)
     def test_stale_selection_never_reaches_native_input(self):
         backend=WindowsAutomation()
         with patch.object(backend,'call',return_value={'selected':'wrong'}),patch('ctypes.WinDLL') as native:
