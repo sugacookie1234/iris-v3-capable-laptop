@@ -45,7 +45,7 @@ class WindowsAutomation:
         try:value=json.loads(result['stdout']) if result['state']=='answered' else None
         except ValueError:value=None
         if type(value) is not dict or value.pop('id',None)!=self.asked:
-            self.release()  # never asked again: the request may have taken effect. The next one gets a new helper.
+            self.release()  # the request may have taken effect: only one that just looks may be asked again, by a new helper
             return None
         return value
 
@@ -60,6 +60,8 @@ class WindowsAutomation:
         unavailable = 'Accessibility broker unavailable, timed out, or target changed; no fallback input.'
         if self.sharing:
             value = self._ask(argv,str(script.parent),env,request)
+            if value is None and operation in ('discover','document','explorer'):
+                value = self._ask(argv,str(script.parent),env,request)  # these only look, so once more is safe
             if value is None:
                 raise UnsupportedTarget(unavailable)
         else:
@@ -85,6 +87,15 @@ class WindowsAutomation:
         if problem:raise UnsupportedTarget(problem)
         subprocess.Popen(commands[app],shell=False,close_fds=True,env=child_environment())
 
+    waiting = 8  # seconds a new window or folder may take to show; each look takes 0.1 to 3 s
+
+    def _looks(self, least):
+        """Look again until the time is up, and at least this often: quick looks must not mean a shorter wait."""
+        end=time.monotonic()+self.waiting;seen=0
+        while seen<least or time.monotonic()<end:
+            yield
+            seen+=1;time.sleep(.2)
+
     def _notepad_windows(self, path):
         matches=[]
         for row in self.call('discover',app='notepad')['windows']:
@@ -100,10 +111,9 @@ class WindowsAutomation:
         matches=self._notepad_windows(path)  # a window left open by an earlier approved edit of the same document
         if not matches:
             self.launch('notepad',path)
-            for _ in range(4):
+            for _ in self._looks(4):
                 matches=self._notepad_windows(path)
                 if matches:break
-                time.sleep(.2)
         if len(matches)!=1:
             raise UnsupportedTarget('No uniquely identified approved Notepad document.')
         return matches[0]
@@ -165,12 +175,11 @@ class WindowsAutomation:
         processes=set(before.get('running') or ())|{row['identity']['pid'] for row in before['windows']}
         windows={row['identity']['hwnd'] for row in before['windows']}
         self.launch('calculator')
-        for _ in range(6):  # each look takes 2 to 3 s here; the tool's own limit still applies
+        for _ in self._looks(6):  # the tool's own limit still applies
             rows=[row['identity'] for row in self.call('discover',app='calculator')['windows']
                   if row['identity']['pid'] not in processes and row['identity']['hwnd'] not in windows]
             if len(rows)==1:return rows[0]
             if len(rows)>1:break
-            time.sleep(.2)
         raise UnsupportedTarget('No single new Calculator window appeared. A Calculator that was already open was not used.'
                                 if processes else 'No unique new Calculator window.')
 
@@ -185,13 +194,12 @@ class WindowsAutomation:
         else:
             old=set()
             self.call('navigate',identity=previous['identity'],before=previous['path'],path=str(path))
-        for _ in range(3):
+        for _ in self._looks(3):
             rows=self.call('explorer')['windows']
             matches=[r for r in rows if os.path.normcase(r['path'])==os.path.normcase(str(path))
                 and r['identity']['hwnd'] not in old and (previous is None or r['identity']==previous['identity'])]
             if len(matches)==1:return matches[0]
             if len(matches)>1:break
-            time.sleep(.2)
         raise UnsupportedTarget('Explorer location not independently verified.')
 
 

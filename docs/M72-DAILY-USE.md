@@ -47,9 +47,11 @@ times are from before the shared helper below. Speech: median 2.9 s, slowest 7.5
 
 **Shared helper (after M7.2).** Every check used to start a new PowerShell (2 to 3 s each). One is now kept for the length of a single
 approved action and closed with it. Each request still finds its window and checks its identity afresh, with the same 5 seconds, 10 CPU
-seconds, 128 MB and output limit. After a late, missing or mismatched answer the helper is ended and that request is never sent again.
+seconds, 128 MB and output limit. After a late, missing or mismatched answer the helper is ended. A request that
+only looks is asked once more by a new helper; button presses, selections, saves and folder moves never are.
 The list of allowed program paths is read once per action. Seven read-only lookups at full load: 31.8 s before, with 4 refused at the
-5-second limit; 5.6 s after, with none. **Not yet timed or tried on a real Notepad, Calculator or Explorer action.**
+5-second limit; 5.6 s after, with none.
+On real windows: Calculator 5.5 to 6.4 s, a new note 7.6 s, an edit 3.6 s, Explorer 2.9 s (last run; up to 11.7 s for Calculator at high load).
 
 ## Record of runs, failures included
 - Workflows: Calculator 1 of 3 (screen off), then 3 of 3; Notepad and Explorer 10 of 12 (one script error, one unclear refusal); all 15 of 15.
@@ -66,6 +68,15 @@ The list of allowed program paths is read once per action. Seven read-only looku
   conversation, as it already did when the list could not be read.
 - After a restart with the Windows memory file moved to D: (13 GB free on C:, 1.1 GB of memory free) and IRIS open: 1,862 tests in 587 s,
   no failures, 4 skipped. This fits the overload explanation but does not prove it.
+- Workflows with the shared helper, somebody using the laptop during at least part of it: 12 of 15. Explorer failed twice: it looks for the
+  new window a fixed number of times, and quick looks had cut that wait from several seconds to under one. Notepad and Calculator opening had
+  the same fault. All three now wait at least 8 seconds.
+- In the same run one Calculator answer did not match, and IRIS refused to report it. Cause not found: the same sum was right four times out
+  of four afterwards. Four further tries gave no result because lookups passed 5 seconds (soon after: load 100%, 322 MB of memory free).
+- With the longer wait: 14 of 15. One Calculator lookup passed 5 seconds while PowerShell was starting (load about 80%), before anything was
+  opened. With lookups asked once more: 15 of 15, and eight separate Calculator sums all right. The mismatch above has not come back; its
+  cause is still unknown.
+- Full suite on that code, IRIS open: 1,863 tests in 501 s, no failures, 4 skipped.
 
 ## Not done
 - No person has tried the microphone, wake phrase, double clap, spoken approval or interruption with this version.

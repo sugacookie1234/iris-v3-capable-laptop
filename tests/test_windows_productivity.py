@@ -237,6 +237,18 @@ class SessionTests(unittest.TestCase):
 
 
 class AdapterTests(unittest.TestCase):
+    def setUp(self):
+        quick=patch.object(WindowsAutomation,'waiting',0);quick.start();self.addCleanup(quick.stop)  # only the least number of looks
+    def test_quick_looks_still_wait_for_a_slow_window(self):
+        backend=WindowsAutomation();clock=[0.0]
+        def call(op,**data):
+            clock[0]+=.1  # far quicker than the 2 to 3 s a look used to take
+            return {'windows':[{'identity':{'hwnd':1},'path':str(Path('C:/approved'))}] if clock[0]>4 else []}
+        with patch.object(WindowsAutomation,'waiting',8),patch.object(backend,'call',call),patch.object(backend,'launch'), \
+                patch('time.monotonic',lambda:clock[0]),patch('time.sleep',lambda s:clock.__setitem__(0,clock[0]+s)):
+            self.assertEqual(backend.explorer(Path('C:/approved'))['identity'],{'hwnd':1})
+            with self.assertRaises(UnsupportedTarget):backend.explorer(Path('C:/never'))
+        self.assertLess(clock[0],14)  # and the wait does end
     def test_existing_calculator_is_never_cleared(self):
         # An owner's Calculator, visible or in the background, can never become the target (M7.2: a new one may).
         backend=WindowsAutomation();owner={'identity':{'pid':42,'hwnd':7}}
@@ -269,7 +281,7 @@ class AdapterTests(unittest.TestCase):
         backend=WindowsAutomation()
         with patch('iris.integrations.ui_automation.run_limited',return_value={'state':'exited','exit_code':0,'stdout':'{"error":"Stale window."}'}):
             with self.assertRaisesRegex(UnsupportedTarget,'Stale window'):backend.call('discover',app='notepad')
-    def test_one_helper_serves_an_action_and_an_unclear_answer_is_never_asked_again(self):
+    def test_one_helper_serves_an_action_and_only_a_look_is_asked_again(self):
         made=[]
         class Helper:
             """Answers as scripted; None is a request that got no answer in time."""
@@ -281,7 +293,7 @@ class AdapterTests(unittest.TestCase):
             def close(self):self.closed=True
         backend=WindowsAutomation()
         with patch('iris.integrations.ui_automation.LimitedHelper',Helper):
-            answers=[{'windows':[]},{'error':'Stale window.'},{'text':'a'},None,{'text':'b'},{'id':1,'text':'late'}]
+            answers=[{'windows':[]},{'error':'Stale window.'},{'text':'a'},None,{'text':'b'},{'id':1,'text':'late'},{'text':'c'},None,None]
             with backend.action():
                 self.assertEqual(backend.call('discover',app='notepad'),{'windows':[]})
                 with self.assertRaisesRegex(UnsupportedTarget,'Stale window'):backend.call('document')  # a refusal is an answer
@@ -289,11 +301,18 @@ class AdapterTests(unittest.TestCase):
                 with self.assertRaisesRegex(UnsupportedTarget,'timed out'):backend.call('save')
                 self.assertEqual((made[0].sent.count('save'),made[0].closed),(1,True))
                 self.assertEqual(backend.call('document'),{'text':'b'});self.assertEqual(made[1].sent,['document'])
-                with self.assertRaises(UnsupportedTarget):backend.call('document')  # the answer to another request
+                self.assertEqual(backend.call('document'),{'text':'c'})  # the answer to another request is not taken
                 self.assertTrue(made[1].closed)
+                with self.assertRaises(UnsupportedTarget):backend.call('explorer')  # asked twice, and no more
+                self.assertEqual(answers,[])
+                for action in ('select','save','calculate','navigate'):
+                    answers[:]=[None]
+                    with self.assertRaises(UnsupportedTarget):backend.call(action)
+                    self.assertEqual(answers,[])
             answers=[{'windows':[]}]
             with self.assertRaises(ValueError),backend.action():backend.call('discover',app='notepad');raise ValueError
-            self.assertTrue(all(h.closed for h in made));self.assertEqual(len(made),3)
+            self.assertTrue(all(h.closed for h in made))
+            self.assertEqual([h.sent for h in made[-5:]],[['select'],['save'],['calculate'],['navigate'],['discover']])
     @unittest.skipUnless(os.name=='nt','Windows PowerShell')
     def test_the_real_helper_answers_several_requests_in_turn(self):
         # Opens nothing: these requests are refused before any window is looked for.
