@@ -976,3 +976,8 @@ First message after a start: the memory-search model loaded on first use. `warm_
 
 Lifecycle records, one rule for text other people wrote, fuller backups, free-only spending and live capability answers.
 Evidence, limits and what is still unproven: [M71-STABILISATION.md](M71-STABILISATION.md).
+
+## M7.2 daily use (1 January 2027)
+
+Ordinary requests run end to end: Calculator, Notepad, Explorer, memory and list changes, notes, the daily briefing, recovery after a restart.
+Evidence, limits and what is still unproven: [M72-DAILY-USE.md](M72-DAILY-USE.md). Voice steps for the owner: [VOICE-CHECKLIST.md](VOICE-CHECKLIST.md).
